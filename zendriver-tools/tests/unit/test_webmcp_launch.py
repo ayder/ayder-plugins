@@ -34,3 +34,9 @@ def test_waits_ten_seconds_for_chrome_to_answer():
     2.5 s; a freshly updated Chrome on a loaded Mac took longer."""
     cfg = zb.make_open_config("/fake/chrome", "/tmp/dir", True, None)
     assert cfg.browser_connection_timeout * cfg.browser_connection_max_tries == 10
+
+
+def test_starts_with_desktop_window_size():
+    for headless in (True, False):
+        args = zb.make_open_config("/fake/chrome", "/tmp/dir", headless, None)()
+        assert "--window-size=1920,1080" in args

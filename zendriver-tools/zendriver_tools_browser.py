@@ -294,6 +294,11 @@ def webmcp_flags(webmcp):
 CONNECTION_TRY_INTERVAL = 0.25
 CONNECTION_TRIES = 40
 
+# Desktop window size Chrome starts with. Without it Chrome opened at about
+# 756x469, below the 992 px breakpoint where many sites hide their desktop
+# controls (search boxes, menus) behind a collapsed mobile layout.
+WINDOW_SIZE = (1920, 1080)
+
 
 def make_open_config(exe, directory, headless, webmcp):
     """The zd.Config open_work launches with; extracted so the launch flags are
@@ -304,7 +309,8 @@ def make_open_config(exe, directory, headless, webmcp):
         user_data_dir=directory,
         headless=headless,
         browser_executable_path=str(exe),
-        browser_args=webmcp_flags(webmcp),
+        browser_args=webmcp_flags(webmcp)
+        + ["--window-size=%d,%d" % WINDOW_SIZE],
         browser_connection_timeout=CONNECTION_TRY_INTERVAL,
         browser_connection_max_tries=CONNECTION_TRIES,
     )

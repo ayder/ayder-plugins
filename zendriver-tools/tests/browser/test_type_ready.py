@@ -127,3 +127,23 @@ def test_prefilled_number_replaced(fixture_server):
     assert isinstance(r, ToolSuccess), r
     assert _val("num") == "7"
     assert "7" not in str(r)
+
+
+def test_hidden_first_match_types_into_first_visible(fixture_server):
+    _open(fixture_server)
+    r = bt.browser_type(selector="input.dup", value="hello", timeout_seconds=5)
+    assert isinstance(r, ToolSuccess), r
+    assert _val("dup-shown") == "hello"
+    assert _val("dup-hidden") == "h"
+
+
+def test_all_matches_hidden_names_match_count(fixture_server):
+    _open(fixture_server)
+    r = bt.browser_type(selector="input.allhidden", value="hello",
+                        timeout_seconds=2)
+    assert isinstance(r, ToolError), r
+    assert "hidden (first of 2 matches)" in str(r)
+    assert "hello" not in str(r)
+    assert _val("allhidden-1") == "a"
+    assert _val("allhidden-2") == "b"
+    assert _active() == "decoy"

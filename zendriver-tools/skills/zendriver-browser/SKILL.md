@@ -11,7 +11,7 @@ Use `fetch_web` for static pages and documentation. Use the browser when a page 
 
 1. `browser_open(url)` starts Chrome on first use (headless, throwaway profile) and waits for the page to load. Call it before any other browser tool.
 2. `browser_read()` returns the page's visible text; `browser_read(selector=...)` returns one element's. Read before you act, and read again afterwards to confirm the result.
-3. `browser_click(selector)` clicks the first visible match. `browser_type(selector, value)` replaces a text field's value and reports how many characters it typed, never the value itself.
+3. `browser_click(selector)` clicks the first visible match. `browser_type(selector, value)` replaces the value of the first visible text field that matches and reports how many characters it typed, never the value itself.
 4. `browser_close()` when the task is done.
 
 Lookups retry until `timeout_seconds` (default 30, at most 120), so an element that appears late needs no separate wait. A timeout error says what was missing.

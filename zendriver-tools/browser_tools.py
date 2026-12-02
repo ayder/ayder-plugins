@@ -165,32 +165,39 @@ def browser_type(selector=None, value=None, timeout_seconds=30):
 
     sel = json.dumps(selector)
     val = json.dumps(value)
-    # Readiness (spec rev5): the first match must be a text field with a
-    # positive rendered box, editable, and able to take focus. Returns the
-    # blocking reason, or null once ready — focus taken and the old value
+    # Readiness (spec rev5): the target is the first match that is a text field
+    # with a positive rendered box — sites often repeat a selector for a hidden
+    # mobile or collapsed copy — or, if none is, the first match, whose
+    # blocking reason is reported. The target must be editable and able to
+    # take focus. Returns the blocking reason, or null once ready — focus taken,
+    # the target kept on the window for the later checks, and the old value
     # selected via el.select() so Backspace replaces it (setSelectionRange
     # throws on type=email/number, which would append instead of replace). A
     # zero-sized control can still take focus, so the box check comes first.
+    key = "Symbol.for('zendriver-tools.typeTarget')"
     ready = (
-        "(() => { const el = document.querySelector(" + sel + ");"
-        " if (!el) return 'not found';"
-        " const tag = el.tagName;"
+        "(() => { const els = Array.from(document.querySelectorAll(" + sel + "));"
+        " if (!els.length) return 'not found';"
         " const types = ['text','search','tel','url','password','email','number'];"
-        " const isText = tag === 'TEXTAREA' || (tag === 'INPUT' &&"
-        "   types.indexOf((el.type || '').toLowerCase()) !== -1);"
-        " if (!isText) return 'not a text field';"
-        " const r = el.getBoundingClientRect();"
-        " if (!(r.width > 0 && r.height > 0)) return 'hidden';"
+        " const isText = (e) => e.tagName === 'TEXTAREA' || (e.tagName === 'INPUT' &&"
+        "   types.indexOf((e.type || '').toLowerCase()) !== -1);"
+        " const shown = (e) => { const r = e.getBoundingClientRect();"
+        "   return r.width > 0 && r.height > 0; };"
+        " const el = els.find((e) => isText(e) && shown(e)) || els[0];"
+        " const n = els.length > 1 ? ' (first of ' + els.length + ' matches)' : '';"
+        " if (!isText(el)) return 'not a text field' + n;"
+        " if (!shown(el)) return 'hidden' + n;"
         " if (el.disabled || el.readOnly) return 'not editable';"
         " el.focus();"
         " if (document.activeElement !== el) return 'not focused';"
+        " window[" + key + "] = el;"
         " try { el.select(); } catch (e) {}"
         " return null; })()")
-    focused = ("(() => { const el = document.querySelector(" + sel + ");"
+    focused = ("(() => { const el = window[" + key + "];"
                " return !!el && document.activeElement === el; })()")
     # Post-check: compare the field's value in-page and return only whether it
     # matches and the length present — never either value.
-    post = ("(() => { const el = document.querySelector(" + sel + ");"
+    post = ("(() => { const el = window[" + key + "]; delete window[" + key + "];"
             " if (!el || typeof el.value !== 'string')"
             "   return {match: false, len: -1};"
             " return {match: el.value === " + val + ", len: el.value.length}; })()")

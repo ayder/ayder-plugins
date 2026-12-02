@@ -27,3 +27,16 @@ def test_flags_same_for_persistent_directory():
     cfgFalse = zb.make_open_config("/fake/chrome", "/tmp/persistent", True, False)
     assert any("WebMCP" in a for a in cfgFalse()
                if a.startswith("--disable-features="))
+
+
+def test_waits_ten_seconds_for_chrome_to_answer():
+    """zendriver's default (10 tries, 0.25 s apart) gives a cold or busy Chrome
+    2.5 s; a freshly updated Chrome on a loaded Mac took longer."""
+    cfg = zb.make_open_config("/fake/chrome", "/tmp/dir", True, None)
+    assert cfg.browser_connection_timeout * cfg.browser_connection_max_tries == 10
+
+
+def test_starts_with_desktop_window_size():
+    for headless in (True, False):
+        args = zb.make_open_config("/fake/chrome", "/tmp/dir", headless, None)()
+        assert "--window-size=1920,1080" in args

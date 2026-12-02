@@ -16,6 +16,10 @@
 <input id="trap" value="ab">
 <input id="other" value="untouched">
 <input id="maxlen" maxlength="3" value="">
+<input class="dup" id="dup-hidden" value="h" style="width:0;height:0;padding:0;border:0;margin:0;">
+<input class="dup" id="dup-shown" value="s">
+<input class="allhidden" id="allhidden-1" value="a" style="display:none">
+<input class="allhidden" id="allhidden-2" value="b" style="display:none">
 <script>
 document.getElementById("decoy").focus();
 document.getElementById("trap").addEventListener("keydown", function (e) {

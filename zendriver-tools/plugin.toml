@@ -1,6 +1,6 @@
 [plugin]
 name        = "zendriver-tools"
-version     = "1.0.0"
+version     = "1.1.0"
 api_version = 1
 description = "Drive a real Chrome browser: open, read, click, type, eval, console, close"
 author      = "ayder"

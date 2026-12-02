@@ -40,6 +40,14 @@ def check_bool(b, name):
         raise ValidationError(f"{name} must be a boolean")
 
 
+DEVICES = ("desktop", "mobile")
+
+
+def check_device(d):
+    if d not in DEVICES:
+        raise ValidationError('device must be "desktop" or "mobile"')
+
+
 def require_str(value, name):
     if not isinstance(value, str) or not value:
         raise ValidationError(f"{name} is required and must be a non-empty string")

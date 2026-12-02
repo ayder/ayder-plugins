@@ -39,3 +39,12 @@ def test_reuse_and_mismatch(fixture_server):
     r = bt.browser_open(url="about:blank")
     assert isinstance(r, ToolSuccess)
     assert state.browser is first  # reused, never restarted
+
+
+def test_desktop_viewport(fixture_server):
+    """Wide enough for desktop layouts (>= 992 px breakpoints)."""
+    assert isinstance(bt.browser_open(url=fixture_server + "/page.html"),
+                      ToolSuccess)
+    # Chrome keeps part of the 1080 px window height for itself.
+    w, h = _js("[window.innerWidth, window.innerHeight]")
+    assert w == 1920 and h > 900, (w, h)

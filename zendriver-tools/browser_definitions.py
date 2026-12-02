@@ -85,6 +85,16 @@ TOOL_DEFINITIONS: Tuple[ToolDefinition, ...] = (
                                           "browser_close first. Use false to start "
                                           "a browser without WebMCP.",
                            "default": True},
+                "device": {"type": "string", "enum": ["desktop", "mobile"],
+                           "description": "desktop (default): a 1920x1080 "
+                                          "window. mobile: an Android phone "
+                                          "(412x915 viewport, touch, mobile "
+                                          "user agent), so sites serve their "
+                                          "phone layout. Fixed at browser start "
+                                          "like headless; a differing value on a "
+                                          "running browser returns an error "
+                                          "asking you to browser_close first.",
+                           "default": "desktop"},
                 "timeout_seconds": _TIMEOUT,
             },
             ["url"],
@@ -140,7 +150,8 @@ TOOL_DEFINITIONS: Tuple[ToolDefinition, ...] = (
     ToolDefinition(
         name="browser_type",
         description=(
-            "Replace the value of an input field matched by CSS selector. "
+            "Replace the value of the first visible text field matched by a "
+            "CSS selector. "
             "Returns the selector and the number of characters typed, never "
             "the value itself. Never type passwords or one-time codes."
         ),

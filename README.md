@@ -177,3 +177,19 @@ ayder install-plugin ./zendriver-tools --project
 ## Contributing a New Plugin
 
 See [README_AYDER_PLUGIN.md](README_AYDER_PLUGIN.md) for the full plugin development guide.
+
+## Versioning
+
+Each plugin's `version` in its `plugin.toml` follows [semantic versioning](https://semver.org/):
+
+- **PATCH** (1.0.0 → 1.0.1): a bug fix. Tool names, parameters and results stay the same.
+- **MINOR** (1.0.0 → 1.1.0): an addition, such as a new tool, a new parameter or a changed default. Existing calls keep working.
+- **MAJOR** (1.0.0 → 2.0.0): a tool or parameter is removed or renamed, or a call that used to work now fails.
+
+Any change to a plugin's files bumps its version in the same pull request. Changes only under its `tests/` directory are the exception. ayder compares the installed version with the version at the plugin's source to tell users an update is available.
+
+The check compares your branch with `origin/main`, counting uncommitted edits. Set `AYDER_PLUGINS_BASE` to compare with another ref:
+
+```bash
+uv run --no-project --with pytest python -m pytest tests -q
+```

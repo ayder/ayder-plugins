@@ -85,6 +85,16 @@ TOOL_DEFINITIONS: Tuple[ToolDefinition, ...] = (
                                           "browser_close first. Use false to start "
                                           "a browser without WebMCP.",
                            "default": True},
+                "device": {"type": "string", "enum": ["desktop", "mobile"],
+                           "description": "desktop (default): a 1920x1080 "
+                                          "window. mobile: an Android phone "
+                                          "(412x915 viewport, touch, mobile "
+                                          "user agent), so sites serve their "
+                                          "phone layout. Fixed at browser start "
+                                          "like headless; a differing value on a "
+                                          "running browser returns an error "
+                                          "asking you to browser_close first.",
+                           "default": "desktop"},
                 "timeout_seconds": _TIMEOUT,
             },
             ["url"],

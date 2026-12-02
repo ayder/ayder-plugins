@@ -49,7 +49,7 @@ def _map_error(exc):
 
 
 def browser_open(url, profile=None, headless=None, console=None, webmcp=None,
-                 timeout_seconds=30):
+                 device=None, timeout_seconds=30):
     try:
         v.check_url(url)
         v.check_profile(profile)
@@ -60,12 +60,15 @@ def browser_open(url, profile=None, headless=None, console=None, webmcp=None,
             v.check_bool(console, "console")
         if webmcp is not None:
             v.check_bool(webmcp, "webmcp")
+        if device is not None:
+            v.check_device(device)
     except v.ValidationError as e:
         return _err(e)
     try:
         final_url, title, kind = state.run_call(
             functools.partial(zb.open_work, url=url, profile=profile,
-                              headless=headless, console=console, webmcp=webmcp),
+                              headless=headless, console=console, webmcp=webmcp,
+                              device=device),
             timeout_s=timeout_seconds, startup=True,
             cleanup=process.cleanup_launch)
     except Exception as e:

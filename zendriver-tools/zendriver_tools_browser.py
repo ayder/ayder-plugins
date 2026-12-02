@@ -7,6 +7,7 @@ plugin's definitions without it (and without paying its import time at every
 start); a missing zendriver surfaces from browser_open as ModuleNotFoundError.
 """
 import asyncio
+import re
 import tempfile
 import time
 from pathlib import Path
@@ -275,6 +276,7 @@ def close_worker(b, handle, directory, throwaway, end):
         state.console_auto = True
         state.console_capture = False
         state.webmcp_setting = None
+        state.device_setting = None
         state.webmcp_tools.clear()
         state.webmcp_responses.clear()
         state.webmcp_response_event = None
@@ -299,6 +301,49 @@ CONNECTION_TRIES = 40
 # controls (search boxes, menus) behind a collapsed mobile layout.
 WINDOW_SIZE = (1920, 1080)
 
+# device="mobile" emulates a Pixel 7 in Chrome for Android: its viewport and
+# pixel density, touch input, and a matching user agent with client hints. A
+# narrow window alone is not enough: sites pick their phone layout from the
+# user agent and touch support too, and would serve a collapsed desktop page.
+MOBILE_VIEWPORT = (412, 915)
+MOBILE_SCALE = 2.625
+MOBILE_MODEL = "Pixel 7"
+
+
+def mobile_user_agent(product):
+    """The Android Chrome user agent and client-hint metadata for the running
+    Chrome's major version, taken from Browser.getVersion's product string."""
+    from zendriver import cdp
+    m = re.search(r"Chrome/(\d+)", product or "")
+    major = m.group(1) if m else "120"
+    ua = ("Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 "
+          f"(KHTML, like Gecko) Chrome/{major}.0.0.0 Mobile Safari/537.36")
+    brands = [cdp.emulation.UserAgentBrandVersion(brand=b, version=v)
+              for b, v in (("Chromium", major), ("Google Chrome", major),
+                           ("Not_A Brand", "99"))]
+    meta = cdp.emulation.UserAgentMetadata(
+        platform="Android", platform_version="14.0.0", architecture="",
+        model=MOBILE_MODEL, mobile=True, brands=brands)
+    return ua, meta
+
+
+async def setup_device(tab, device):
+    """Arm mobile emulation on the tab before its first navigation; desktop
+    needs nothing beyond the launch window size."""
+    if device != "mobile":
+        return
+    from zendriver import cdp
+    _protocol, product, _rev, _ua, _js = await tab.send(cdp.browser.get_version())
+    ua, meta = mobile_user_agent(product)
+    w, h = MOBILE_VIEWPORT
+    await tab.send(cdp.emulation.set_device_metrics_override(
+        width=w, height=h, device_scale_factor=MOBILE_SCALE, mobile=True,
+        screen_width=w, screen_height=h))
+    await tab.send(cdp.emulation.set_touch_emulation_enabled(
+        enabled=True, max_touch_points=5))
+    await tab.send(cdp.emulation.set_user_agent_override(
+        user_agent=ua, platform="Linux armv8l", user_agent_metadata=meta))
+
 
 def make_open_config(exe, directory, headless, webmcp):
     """The zd.Config open_work launches with; extracted so the launch flags are
@@ -316,7 +361,8 @@ def make_open_config(exe, directory, headless, webmcp):
     )
 
 
-async def open_work(ctx, url, profile, headless, console=None, webmcp=None):
+async def open_work(ctx, url, profile, headless, console=None, webmcp=None,
+                    device=None):
     if state.browser is not None:
         kind = state.profile_kind
         if profile is not None and kind != f"persistent:{profile}":
@@ -328,6 +374,9 @@ async def open_work(ctx, url, profile, headless, console=None, webmcp=None):
         if webmcp is not None and webmcp != state.webmcp_setting:
             raise ConfigMismatch(
                 "a different webmcp setting is in use; call browser_close first")
+        if device is not None and device != state.device_setting:
+            raise ConfigMismatch(
+                "a different device setting is in use; call browser_close first")
         # Capture is runtime-mutable, never a ConfigMismatch (D25/D26). An
         # explicit value sticks; auto reclassifies the requested URL; an
         # omitted value in explicit mode keeps the current setting.
@@ -364,6 +413,7 @@ async def open_work(ctx, url, profile, headless, console=None, webmcp=None):
         ctx.throwaway = throwaway
         config = make_open_config(exe, directory, h, webmcp)
         state.webmcp_setting = True if webmcp is None else webmcp
+        state.device_setting = "desktop" if device is None else device
         b = zd.Browser(config)   # retained BEFORE awaiting start (finding 2)
         ctx.browser = b
         ctx.launch_began = True
@@ -390,6 +440,7 @@ async def open_work(ctx, url, profile, headless, console=None, webmcp=None):
                 await asyncio.sleep(0.05)
         state.tab = tab
         await setup_tab(tab, state.console_capture)
+        await setup_device(tab, state.device_setting)
         if state.webmcp_setting:
             await setup_webmcp(tab)
     await navigate_and_wait(state.tab, url, ctx.deadline)

@@ -288,6 +288,13 @@ def webmcp_flags(webmcp):
     return ["--enable-features=WebMCP"]
 
 
+# How long open_work waits for a started Chrome to answer: 40 tries, 0.25 s
+# apart, 10 s in all. zendriver's default (2.5 s) is too short for a freshly
+# updated Chrome or a Mac under heavy load; a warm Chrome answers in < 1 s.
+CONNECTION_TRY_INTERVAL = 0.25
+CONNECTION_TRIES = 40
+
+
 def make_open_config(exe, directory, headless, webmcp):
     """The zd.Config open_work launches with; extracted so the launch flags are
     unit-testable without Chrome (AC-W13)."""
@@ -298,6 +305,8 @@ def make_open_config(exe, directory, headless, webmcp):
         headless=headless,
         browser_executable_path=str(exe),
         browser_args=webmcp_flags(webmcp),
+        browser_connection_timeout=CONNECTION_TRY_INTERVAL,
+        browser_connection_max_tries=CONNECTION_TRIES,
     )
 
 

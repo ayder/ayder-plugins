@@ -14,7 +14,7 @@ Use `fetch_web` for static pages and documentation. Use the browser when a page 
 3. `browser_click(selector)` clicks the first visible match. `browser_type(selector, value)` replaces the value of the first visible text field that matches and reports how many characters it typed, never the value itself.
 4. `browser_close()` when the task is done.
 
-The browser is a 1920x1080 desktop by default. To see a site's phone version, start it with `browser_open(url, device="mobile")`: an Android phone with touch and a mobile user agent. Switching between desktop and mobile needs `browser_close()` first.
+The browser is a desktop by default: a 1920x1080 window, which leaves pages a viewport of about 1920x993. To see a site's phone version, start it with `browser_open(url, device="mobile")`: an Android phone with a 412x915 viewport, touch and a mobile user agent. Switching between desktop and mobile needs `browser_close()` first.
 
 Lookups retry until `timeout_seconds` (default 30, at most 120), so an element that appears late needs no separate wait. A timeout error says what was missing.
 

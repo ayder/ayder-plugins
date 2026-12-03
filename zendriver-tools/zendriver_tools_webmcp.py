@@ -11,6 +11,21 @@ inside the functions, so loading the plugin definitions does not import it.
 """
 
 
+def enable():
+    """WebMCP.enable. zendriver enables the domain module of each handler's
+    event class on every send(); this module's event classes make it that
+    module, so without enable() zendriver logs a traceback and retries on
+    every command."""
+    from zendriver import cdp
+    return cdp.web_mcp.enable()
+
+
+def disable():
+    """WebMCP.disable, the counterpart zendriver may look for."""
+    from zendriver import cdp
+    return cdp.web_mcp.disable()
+
+
 def invoke_tool(frame_id, tool_name, input):
     """Raw WebMCP.invokeTool; returns the invocationId response."""
     resp = yield {

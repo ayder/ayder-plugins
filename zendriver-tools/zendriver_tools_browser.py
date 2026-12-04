@@ -561,7 +561,8 @@ async def _start_watching(b, exe):
 
 
 async def open_work(ctx, url, profile, headless, console=None, webmcp=None,
-                    device=None, new_tab=False, console_max_entries=None):
+                    device=None, new_tab=False, console_max_entries=None,
+                    opened=None):
     """browser_open: start the browser with these options if none is
     running (its first tab is t1, new_tab or not), then navigate the
     current tab. On a running browser, exactly navigate_work, or with
@@ -573,7 +574,8 @@ async def open_work(ctx, url, profile, headless, console=None, webmcp=None,
         if new_tab:
             return await new_tab_work(ctx, url, profile=profile,
                                       headless=headless, console=console,
-                                      webmcp=webmcp, device=device)
+                                      webmcp=webmcp, device=device,
+                                      opened=opened)
         return await navigate_work(ctx, url, profile=profile,
                                    headless=headless, console=console,
                                    webmcp=webmcp, device=device)
@@ -800,7 +802,7 @@ async def close_tab(ts, deadline):
 
 
 async def new_tab_work(ctx, url, profile=None, headless=None, console=None,
-                       webmcp=None, device=None):
+                       webmcp=None, device=None, opened=None):
     """browser_open(new_tab=true) on a running browser: create a tab on
     about:blank, set it up as t1 was set up (capture, focus, device,
     WebMCP) before its first navigation, make it current and the foreground
@@ -825,6 +827,9 @@ async def new_tab_work(ctx, url, profile=None, headless=None, console=None,
     if state.webmcp_setting:
         await setup_webmcp(tab)
     state.make_current(ts)
+    if opened is not None:
+        # Named in the error if the page does not load (review M3).
+        opened["id"] = ts.id
     await activate(ts)
     return await _navigate_current(ctx, url)
 

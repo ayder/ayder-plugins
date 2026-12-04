@@ -215,16 +215,25 @@ def browser_open(url, profile=None, headless=None, console=None, webmcp=None,
     except v.ValidationError as e:
         return _err(e)
     lost = _forget_lost_browser()
+    opened = {}
     try:
         final_url, title, kind = state.run_call(
             functools.partial(zb.open_work, url=url, profile=profile,
                               headless=headless, console=console, webmcp=webmcp,
                               device=device, new_tab=new_tab,
-                              console_max_entries=console_max_entries),
+                              console_max_entries=console_max_entries,
+                              opened=opened),
             timeout_s=timeout_seconds, startup=True,
             cleanup=process.cleanup_launch)
     except Exception as e:
-        return _map_error(e)
+        r = _map_error(e)
+        tab = opened.get("id")
+        if tab is not None and state.current_tab_id() == tab:
+            # The new tab stays, and is current: say so, since the agent
+            # would otherwise act on a tab it does not know (review M3).
+            return ToolError(f"{r} {tab} was opened and is now the current "
+                             "tab.", r.category)
+        return r
     note = ("" if lost is None else f"[Chrome was no longer running (exit "
             f"code {lost}); started a new browser.]\n")
     return ToolSuccess(f"{untrusted_line(final_url)}\n{note}"

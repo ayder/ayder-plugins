@@ -434,3 +434,20 @@ def test_the_next_call_says_the_current_tab_closed_by_itself(fixture_server):
     # Said once.
     assert not str(bt.browser_read(selector="h1")).startswith("[The current")
 
+
+
+# -- a new tab whose page does not load (phase 4 review M3) -------------------
+
+def test_a_new_tab_that_does_not_load_is_named_in_the_error(fixture_server):
+    base = fixture_server
+    _ok(bt.browser_open(url=f"{base}/page.html"))
+    r = bt.browser_open(url=f"{base}/__hang", new_tab=True,
+                        timeout_seconds=3)
+    assert isinstance(r, ToolError) and r.category == "execution"
+    assert str(r) == (
+        "browser call exceeded its deadline (timeout_seconds=3): page did "
+        "not load. Raise timeout_seconds to wait longer. t2 was opened and "
+        "is now the current tab.")
+    rows = _rows(bt.browser_tabs())
+    assert rows[0] == f"t1 | {base}/page.html | Fixture Page"
+    assert rows[1].startswith(f"* t2 | {base}/__hang | ")

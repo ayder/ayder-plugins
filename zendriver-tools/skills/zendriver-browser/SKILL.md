@@ -18,7 +18,7 @@ Use `fetch_web` for static pages and documentation. Use the browser when a page 
 ## Tabs
 
 - Every tool acts on the current tab. `browser_open` names it in its result: `t1 | <URL> | <title>`. Ids are `t1`, `t2`, … in opening order and are never reused.
-- `browser_open(url, new_tab=true)` opens the URL in a new tab and makes it current. The browser's other options stay as they are.
+- `browser_open(url, new_tab=true)` opens the URL in a new tab and makes it current. The browser's other options stay as they are. If the page does not load, the error ends with `t3 was opened and is now the current tab.`: the tab stays, and may be usable.
 - A page can open tabs itself: a `target="_blank"` link, `window.open`, a popup. Such a tab gets the next id, but the current tab stays current. Its console capture follows the tab that opened it.
 - `browser_tabs()` lists the open tabs as `<id> | <URL> | <title>`, the current one marked `*`. Call it after a click that may have opened a tab. `browser_tabs(switch_to="t2")` makes `t2` current.
 - `browser_close(tab="t2")` closes one tab. If it was current, the open tab with the lowest id becomes current. Closing the last tab stops the browser, as `browser_close()` does. A tab that closes by itself (a popup that calls `window.close()`) follows the same rule.

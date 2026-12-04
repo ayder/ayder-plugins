@@ -247,8 +247,11 @@ async def evaluate(tab, cdp, script, bindings=None):
             # block constant of that name around it: leave that one out.
             arrow = "(async () => {"
             while bindings:
+                # A placeholder declaration gives the same answer without
+                # sending the values (review N6).
                 exc = await _compiles(
-                    tab, cdp, arrow + "{" + _declaration(bindings) + "{"
+                    tab, cdp, arrow + "{"
+                    + _declaration(dict.fromkeys(bindings, 0)) + "{"
                     + script + "\n}}\n})")
                 text = _description(exc) if exc is not None else ""
                 clash = [n for n in bindings

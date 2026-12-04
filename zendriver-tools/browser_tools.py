@@ -44,7 +44,7 @@ MISSING_DRIVER = (
 
 def _err(exc):
     # A lost browser is found during the checks but is no argument error.
-    lost = type(exc).__name__ == "BrowserLost"
+    lost = isinstance(exc, BrowserLost)
     return ToolError(str(exc), "execution" if lost else "validation")
 
 

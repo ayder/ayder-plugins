@@ -13,9 +13,9 @@ import time
 
 from ayder_cli.core.result import ToolError, ToolSuccess
 
+import zendriver_tools_actions as actions
 import zendriver_tools_browser as zb
 import zendriver_tools_chrome as chrome
-import zendriver_tools_eval as zeval
 import zendriver_tools_files as zf
 import zendriver_tools_keys as zkeys
 import zendriver_tools_process as process
@@ -23,7 +23,6 @@ import zendriver_tools_profiles as profiles
 import zendriver_tools_settle as zsettle
 import zendriver_tools_state as state
 import zendriver_tools_validation as v
-import zendriver_tools_webmcp as zwebmcp
 from zendriver_tools_format import (format_eval, format_read, format_saved,
                                     untrusted_line)
 
@@ -102,6 +101,8 @@ def _map_error(exc):
     if isinstance(exc, (v.ValidationError, zf.SaveRefused,
                         profiles.ProfileError)):
         return ToolError(str(exc), "validation")
+    if isinstance(exc, actions.ActionError):
+        return ToolError(str(exc), exc.category)
     if isinstance(exc, state.DeadlineExpired):
         return ToolError(state.deadline_message(exc), "execution")
     if isinstance(exc, (chrome.ChromeError, zb.NavigationError,
@@ -195,39 +196,14 @@ def browser_read(selector=None, max_chars=20000, timeout_seconds=30,
                                preview_chars=preview_chars)
     except _INVALID as e:
         return _err(e)
-    import json
 
     async def work(ctx):
-        import asyncio
-        from zendriver import cdp
         notices = []
         if settle_options is not None:
-            notices = await zsettle.settle(state.tab, cdp, settle_options,
-                                           ctx.deadline, timeout_seconds,
+            notices = await actions.settle(ctx.deadline, settle_options,
+                                           timeout_seconds,
                                            skipped="nothing was read")
-        # Fetch the URL first: no driver call may run after the retry loop,
-        # and the URL does not change during a read.
-        url = await state.tab.evaluate("location.href")
-        if selector is None:
-            text = await state.tab.evaluate(
-                "document.body ? document.body.innerText : ''")
-        else:
-            expr = ("(() => { const el = document.querySelector("
-                    + json.dumps(selector) + "); return el ? el.innerText : null; })()")
-            # Retry only while the element is MISSING; an existing element
-            # returns its text at once, even when empty (spec: lookups double
-            # as waits for an element to appear).
-            state.waiting(f"selector {selector!r} not found")
-            while True:
-                text = await state.tab.evaluate(expr)
-                if text is not None:
-                    state.waiting(None)
-                    break
-                remaining = ctx.deadline - time.monotonic()
-                if remaining <= 0:
-                    raise state.DeadlineExpired(
-                        f"selector {selector!r} not found")
-                await asyncio.sleep(min(0.1, remaining))
+        text, url = await actions.read(ctx.deadline, selector)
         return text, url, notices
 
     try:
@@ -250,32 +226,10 @@ def browser_click(selector=None, timeout_seconds=30,
         v.require_browser(state.browser is not None)
     except v.ValidationError as e:
         return _err(e)
-    import json
 
     async def work(ctx):
-        import asyncio
-        expr = ("(() => { for (const el of document.querySelectorAll("
-                + json.dumps(selector) + ")) {"
-                " if (el.getClientRects().length > 0) {"
-                " el.scrollIntoView({block: 'center'}); el.click(); return true; } }"
-                " return false; })()")
-        async def click():
-            state.waiting(f"selector {selector!r} not visible")
-            while True:
-                if ctx.deadline - time.monotonic() <= 0:
-                    raise state.DeadlineExpired(
-                        f"selector {selector!r} not visible")
-                if await state.tab.evaluate(expr):
-                    state.waiting(None)
-                    return
-                await asyncio.sleep(0.1)
-
-        # A click that starts a navigation returns the new page (spec §5.2).
-        await zb.wait_after_action(state.tab, ctx.deadline, click,
+        return await actions.click(ctx.deadline, selector,
                                    navigation_start_seconds)
-        url = await state.tab.evaluate("location.href")
-        title = await state.tab.evaluate("document.title")
-        return url, title
 
     try:
         url, title = state.run_call(work, timeout_s=timeout_seconds)
@@ -296,118 +250,19 @@ def browser_type(selector=None, value=None, timeout_seconds=30, submit=False,
         v.require_browser(state.browser is not None)
     except v.ValidationError as e:
         return _err(e)
-    import json
-    from zendriver import cdp
-
-    sel = json.dumps(selector)
-    val = json.dumps(value)
-    # Readiness (spec rev5): the target is the first match that is a text field
-    # with a positive rendered box — sites often repeat a selector for a hidden
-    # mobile or collapsed copy — or, if none is, the first match, whose
-    # blocking reason is reported. The target must be editable and able to
-    # take focus. Returns the blocking reason, or null once ready — focus taken,
-    # the target kept on the window for the later checks, and the old value
-    # selected via el.select() so Backspace replaces it (setSelectionRange
-    # throws on type=email/number, which would append instead of replace). A
-    # zero-sized control can still take focus, so the box check comes first.
-    key = "Symbol.for('zendriver-tools.typeTarget')"
-    ready = (
-        "(() => { const els = Array.from(document.querySelectorAll(" + sel + "));"
-        " if (!els.length) return 'not found';"
-        " const types = ['text','search','tel','url','password','email','number'];"
-        " const isText = (e) => e.tagName === 'TEXTAREA' || (e.tagName === 'INPUT' &&"
-        "   types.indexOf((e.type || '').toLowerCase()) !== -1);"
-        " const shown = (e) => { const r = e.getBoundingClientRect();"
-        "   return r.width > 0 && r.height > 0; };"
-        " const el = els.find((e) => isText(e) && shown(e)) || els[0];"
-        " const n = els.length > 1 ? ' (first of ' + els.length + ' matches)' : '';"
-        " if (!isText(el)) return 'not a text field' + n;"
-        " if (!shown(el)) return 'hidden' + n;"
-        " if (el.disabled || el.readOnly) return 'not editable';"
-        " el.focus();"
-        " if (document.activeElement !== el) return 'not focused';"
-        " window[" + key + "] = el;"
-        " try { el.select(); } catch (e) {}"
-        " return null; })()")
-    focused = ("(() => { const el = window[" + key + "];"
-               " return !!el && document.activeElement === el; })()")
-    # Post-check: compare the field's value in-page and return only whether it
-    # matches, the length present and whether the field still has focus —
-    # never either value.
-    post = ("(() => { const el = window[" + key + "]; delete window[" + key + "];"
-            " if (!el || typeof el.value !== 'string')"
-            "   return {match: false, len: -1, focused: false};"
-            " return {match: el.value === " + val + ", len: el.value.length,"
-            " focused: document.activeElement === el}; })()")
-
-    last_reason = ["not found"]
 
     async def work(ctx):
-        import asyncio
-        state.waiting(f"selector {selector!r} not ready: {last_reason[0]}")
-        while True:
-            if ctx.deadline - time.monotonic() <= 0:
-                raise state.DeadlineExpired(
-                    f"selector {selector!r} not ready: {last_reason[0]}")
-            reason = await state.tab.evaluate(ready)
-            if reason is None:
-                state.waiting(None)
-                break
-            last_reason[0] = reason
-            state.waiting(f"selector {selector!r} not ready: {reason}")
-            await asyncio.sleep(
-                min(0.1, max(0.0, ctx.deadline - time.monotonic())))
-        for kind in ("keyDown", "keyUp"):
-            await state.tab.send(cdp.input_.dispatch_key_event(
-                type_=kind, key="Backspace", code="Backspace",
-                windows_virtual_key_code=8, native_virtual_key_code=8))
-        # A Backspace/keydown handler may have moved focus; stop without
-        # replaying the edit so the element that took focus is not typed into.
-        if not await state.tab.evaluate(focused):
-            return "focus_lost", 0
-        if value:
-            await state.tab.send(cdp.input_.insert_text(value))
-        result = await state.tab.evaluate(post)
-        if not result.get("match"):
-            return "mismatch", result.get("len", 0)
-        if not submit:
-            return "ok", result.get("len", 0)
-        # submit (spec §8.3): Enter in the same field, only while it still
-        # has focus, then the navigation wait of §5.2.
-        if not result.get("focused"):
-            return "focus_moved", result.get("len", 0)
-        enter = zkeys.resolve_key("Enter")
+        return await actions.type_text(ctx.deadline, selector, value, submit,
+                                       navigation_start_seconds)
 
-        async def press():
-            await zkeys.dispatch(state.tab, cdp, enter)
-
-        await zb.wait_after_action(state.tab, ctx.deadline, press,
-                                   navigation_start_seconds)
-        page[0] = (await state.tab.evaluate("location.href"),
-                   await state.tab.evaluate("document.title"))
-        return "ok", result.get("len", 0)
-
-    page = [None]
     try:
-        outcome, length = state.run_call(work, timeout_s=timeout_seconds)
+        length, page = state.run_call(work, timeout_s=timeout_seconds)
     except Exception as e:
         return _map_error(e)
-    if outcome == "focus_lost":
-        return ToolError(
-            "Focus left the field during the edit; input was not sent.",
-            "execution")
-    if outcome == "mismatch":
-        return ToolError(
-            f"The field did not retain the requested text "
-            f"({length} characters present).", "execution")
-    if outcome == "focus_moved":
-        return ToolError(
-            "Focus left the field after typing; Enter was not pressed.",
-            "execution")
     typed = f"{selector} | {length} characters typed"
-    if page[0] is None:
+    if page is None:
         return ToolSuccess(typed)
-    url, title = page[0]
+    url, title = page
     return ToolSuccess(f"{untrusted_line(url)}\n{typed}\n"
                        f"{state.current_tab_id()} | {url} | {title}")
 
@@ -431,42 +286,9 @@ def browser_press(key=None, selector=None, modifiers=None, commands=None,
     except (v.ValidationError, zkeys.InvalidKey) as e:
         return _err(e)
 
-    focus = None
-    if selector is not None:
-        # Readiness: the first match with a rendered box; focus() it and
-        # report whether it took focus. Returns null while none is visible.
-        focus = ("(() => { for (const el of document.querySelectorAll("
-                 + json.dumps(selector) + ")) {"
-                 " if (el.getClientRects().length > 0) { el.focus();"
-                 " return document.activeElement === el ? 'focused'"
-                 " : 'not focusable'; } } return null; })()")
-
     async def work(ctx):
-        import asyncio
-        from zendriver import cdp
-        if focus is not None:
-            state.waiting(f"selector {selector!r} not visible")
-            while True:
-                if ctx.deadline - time.monotonic() <= 0:
-                    raise state.DeadlineExpired(
-                        f"selector {selector!r} not visible")
-                outcome = await state.tab.evaluate(focus)
-                if outcome == "focused":
-                    state.waiting(None)
-                    break
-                if outcome == "not focusable":
-                    raise zb.NavigationError(
-                        f"selector {selector!r} matched an element that "
-                        "cannot take focus; the key was not sent")
-                await asyncio.sleep(0.1)
-
-        async def press():
-            await zkeys.dispatch(state.tab, cdp, k, mask, commands)
-
-        await zb.wait_after_action(state.tab, ctx.deadline, press,
+        return await actions.press(ctx.deadline, k, mask, commands, selector,
                                    navigation_start_seconds)
-        return (await state.tab.evaluate("location.href"),
-                await state.tab.evaluate("document.title"))
 
     try:
         url, title = state.run_call(work, timeout_s=timeout_seconds)
@@ -491,14 +313,11 @@ def browser_eval(script=None, max_chars=20000, timeout_seconds=30,
     from zendriver.core.connection import ProtocolException
 
     async def work(ctx):
-        from zendriver import cdp
         notices = []
         if settle_options is not None:
-            notices = await zsettle.settle(state.tab, cdp, settle_options,
-                                           ctx.deadline, timeout_seconds)
-        state.waiting("the script did not finish")
-        json_text, notice = await zeval.evaluate(state.tab, cdp, script)
-        state.waiting(None)
+            notices = await actions.settle(ctx.deadline, settle_options,
+                                           timeout_seconds)
+        json_text, notice = await actions.evaluate(script)
         # The URL read shares the call's deadline (timeout_seconds).
         return (json_text, _settle_note(notices, notice),
                 await state.tab.evaluate("location.href"))
@@ -506,15 +325,10 @@ def browser_eval(script=None, max_chars=20000, timeout_seconds=30,
     try:
         json_text, notice, url = state.run_call(work,
                                                 timeout_s=timeout_seconds)
-    except zeval.EvalFailed as e:
-        return ToolError(f"eval failed: {e}", "execution")
     except ProtocolException as e:
-        detail = e.args[0] if e.args else None
-        msg = getattr(detail, "text", None) or str(e)
-        exc_obj = getattr(detail, "exception", None)
-        if exc_obj is not None and getattr(exc_obj, "description", None):
-            msg = exc_obj.description
-        return ToolError(f"eval failed: {msg}", "execution")
+        # From the URL read after the script.
+        return ToolError(f"eval failed: {actions._protocol_message(e)}",
+                         "execution")
     except Exception as e:
         return _map_error(e)
     return ToolSuccess(_deliver(format_eval, url, json_text, max_chars,
@@ -588,28 +402,7 @@ def browser_close(timeout_seconds=30):
     return ToolSuccess("browser closed")
 
 
-WEBMCP_OFF = ("WebMCP is off for this browser; call browser_close, then "
-              "browser_open(..., webmcp=true).")
-
-
-def _webmcp_tool_json(t, fid, frame, origin):
-    obj = {"name": t["name"], "description": t.get("description", ""),
-           "inputSchema": t.get("inputSchema") or {},
-           "declarative": t.get("backendNodeId") is not None,
-           "frameId": fid, "frame": frame, "origin": origin}
-    ann = t.get("annotations") or {}
-    mapped = {}
-    if ann.get("readOnly") is not None:
-        mapped["readOnlyHint"] = ann["readOnly"]
-    if ann.get("untrustedContent") is not None:
-        mapped["untrustedContentHint"] = ann["untrustedContent"]
-    if ann.get("consequential") is not None:
-        mapped["consequentialHint"] = ann["consequential"]
-    if ann.get("autosubmit") is not None:
-        mapped["autosubmit"] = ann["autosubmit"]
-    if mapped:
-        obj["annotations"] = mapped
-    return obj
+WEBMCP_OFF = actions.WEBMCP_OFF
 
 
 def browser_webmcp_list(max_chars=20000, timeout_seconds=30, save_to=None,
@@ -623,44 +416,14 @@ def browser_webmcp_list(max_chars=20000, timeout_seconds=30, save_to=None,
                                preview_chars=preview_chars)
     except _INVALID as e:
         return _err(e)
-    if state.webmcp_setting is False:
-        return ToolError(WEBMCP_OFF, "execution")
 
     async def work(ctx):
-        from zendriver import cdp
-        if not await zb.webmcp_available(state.tab):
-            info = await state.tab.send(cdp.browser.get_version())
-            product = info[1]
-            ver = product.split("/", 1)[-1] if "/" in product else product
-            return ("unavailable", ver)
-        await zb.settle_webmcp(ctx.deadline)
-        tree = await state.tab.send(cdp.page.get_frame_tree())
-        frames = {}
-
-        def walk(node):
-            f = node.frame
-            frames[str(f.id_)] = (
-                "main" if f.parent_id is None else "child", f.security_origin)
-            for c in node.child_frames or []:
-                walk(c)
-        walk(tree)
-        tools = []
-        for (fid, name), t in state.webmcp_tools.items():
-            frame, origin = frames.get(fid, ("child", ""))
-            tools.append(_webmcp_tool_json(t, fid, frame, origin))
-        tools.sort(key=lambda x: (x["name"], x["frameId"]))
-        url = await state.tab.evaluate("location.href")
-        return ("ok", url, tools)
+        return await actions.webmcp_list(ctx.deadline)
 
     try:
-        res = state.run_call(work, timeout_s=timeout_seconds)
+        url, tools = state.run_call(work, timeout_s=timeout_seconds)
     except Exception as e:
         return _map_error(e)
-    if res[0] == "unavailable":
-        return ToolError(
-            f"WebMCP is not available on this page (Chrome {res[1]}).",
-            "execution")
-    _, url, tools = res
     if not tools and save_path is None:
         return ToolSuccess(untrusted_line(url)
                            + "\nNo WebMCP tools are registered on this page.")
@@ -668,15 +431,6 @@ def browser_webmcp_list(max_chars=20000, timeout_seconds=30, save_to=None,
         format_eval, url, json.dumps(tools, ensure_ascii=False), max_chars,
         save_path, project_ctx, "browser_webmcp_list", overwrite=overwrite,
         preview_chars=preview_chars))
-
-
-def _webmcp_error_message(ev):
-    exc = ev.exception
-    if exc is not None and getattr(exc, "description", None):
-        return exc.description.split("\n")[0]
-    if ev.error_text:
-        return ev.error_text
-    return "no error message"
 
 
 def browser_webmcp_call(name, arguments=None, frame_id=None, max_chars=20000,
@@ -699,100 +453,16 @@ def browser_webmcp_call(name, arguments=None, frame_id=None, max_chars=20000,
                                overwrite, preview_chars)
     except _INVALID as e:
         return _err(e)
-    if state.webmcp_setting is False:
-        return ToolError(WEBMCP_OFF, "execution")
 
     async def work(ctx):
-        from zendriver import cdp
-        if not await zb.webmcp_available(state.tab):
-            info = await state.tab.send(cdp.browser.get_version())
-            product = info[1]
-            ver = product.split("/", 1)[-1] if "/" in product else product
-            return ("unavailable", ver)
-        await zb.settle_webmcp(ctx.deadline)
-        tree = await state.tab.send(cdp.page.get_frame_tree())
-        main_fid = str(tree.frame.id_)
-        origins = {}
-
-        def walk(node):
-            origins[str(node.frame.id_)] = node.frame.security_origin
-            for c in node.child_frames or []:
-                walk(c)
-        walk(tree)
-        matches = [(fid, t) for (fid, n), t in state.webmcp_tools.items()
-                   if n == name]
-        if frame_id is not None:
-            matches = [(fid, t) for fid, t in matches if fid == frame_id]
-            if not matches:
-                return ("notfound", None)
-            fid = matches[0][0]
-        else:
-            main_matches = [fid for fid, _ in matches if fid == main_fid]
-            if main_matches:
-                fid = main_matches[0]
-            elif len(matches) == 1:
-                fid = matches[0][0]
-            elif len(matches) > 1:
-                listing = ", ".join(f"{f} ({origins.get(f, '')})"
-                                    for f, _ in matches)
-                return ("ambiguous", listing)
-            else:
-                return ("notfound", None)
-        zwebmcp.register_parser()
-
-        async def call():
-            try:
-                resp = await state.tab.send(
-                    zwebmcp.invoke_tool(fid, name, arguments))
-            except Exception as e:
-                if "Tool not found" in str(e):
-                    return None
-                raise
-            invocation_id = resp["invocationId"]
-            try:
-                return await zb.wait_webmcp_response(
-                    invocation_id, ctx.deadline, name)
-            except BaseException:
-                import asyncio
-                try:
-                    await asyncio.shield(state.tab.send(
-                        zwebmcp.cancel_invocation(invocation_id)))
-                except Exception:
-                    pass
-                raise
-
-        # A tool that navigates the page returns the new page (spec §5.2).
-        ev = await zb.wait_after_action(state.tab, ctx.deadline, call,
-                                        navigation_start_seconds)
-        if ev is None:
-            return ("notfound", None)
-        url = await state.tab.evaluate("location.href")
-        return ("responded", ev, url)
+        return await actions.webmcp_call(ctx.deadline, name, arguments,
+                                         frame_id, navigation_start_seconds)
 
     try:
-        res = state.run_call(work, timeout_s=timeout_seconds)
+        url, output = state.run_call(work, timeout_s=timeout_seconds)
     except Exception as e:
         return _map_error(e)
-    if res[0] == "unavailable":
-        return ToolError(
-            f"WebMCP is not available on this page (Chrome {res[1]}).",
-            "execution")
-    if res[0] == "notfound":
-        return ToolError(
-            f"No WebMCP tool named '{name}' on this page; "
-            "call browser_webmcp_list.", "execution")
-    if res[0] == "ambiguous":
-        return ToolError(
-            f"Several frames register '{name}'; pass frame_id to choose. "
-            f"Frames: {res[1]}.", "execution")
-    _, ev, url = res
-    if ev.status == "Completed":
-        return ToolSuccess(_deliver(
-            format_eval, url, json.dumps(ev.output, ensure_ascii=False),
-            max_chars, save_path, project_ctx, "browser_webmcp_call",
-            overwrite=overwrite, preview_chars=preview_chars))
-    if ev.status == "Error":
-        return ToolError(
-            f"WebMCP tool '{name}' failed: {_webmcp_error_message(ev)}",
-            "execution")
-    return ToolError(f"WebMCP tool '{name}' was cancelled.", "execution")
+    return ToolSuccess(_deliver(
+        format_eval, url, json.dumps(output, ensure_ascii=False),
+        max_chars, save_path, project_ctx, "browser_webmcp_call",
+        overwrite=overwrite, preview_chars=preview_chars))

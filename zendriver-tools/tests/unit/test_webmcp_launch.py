@@ -29,11 +29,23 @@ def test_flags_same_for_persistent_directory():
                if a.startswith("--disable-features="))
 
 
-def test_waits_ten_seconds_for_chrome_to_answer():
+def test_chrome_gets_at_least_ten_seconds_to_answer():
     """zendriver's default (10 tries, 0.25 s apart) gives a cold or busy Chrome
-    2.5 s; a freshly updated Chrome on a loaded Mac took longer."""
-    cfg = zb.make_open_config("/fake/chrome", "/tmp/dir", True, None)
-    assert cfg.browser_connection_timeout * cfg.browser_connection_max_tries == 10
+    2.5 s; a freshly updated Chrome on a loaded Mac took longer. 40 tries
+    (10 s) stay the minimum."""
+    for left in (None, 1, 5, 10):
+        cfg = zb.make_open_config("/fake/chrome", "/tmp/dir", True, None, left)
+        assert cfg.browser_connection_timeout == 0.25
+        assert cfg.browser_connection_max_tries == 40, left
+
+
+def test_connection_tries_grow_with_the_time_left():
+    """Spec §2.1 (step 1.11c follow-up): the attempts cover the time left in
+    the call's deadline, so timeout_seconds bounds the wait and the deadline
+    message names it."""
+    for left, tries in ((30, 120), (100.1, 401), (300, 1200)):
+        cfg = zb.make_open_config("/fake/chrome", "/tmp/dir", True, None, left)
+        assert cfg.browser_connection_max_tries == tries, left
 
 
 def test_starts_with_desktop_window_size():

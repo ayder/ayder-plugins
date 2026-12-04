@@ -396,9 +396,12 @@ def webmcp_flags(webmcp):
     return ["--enable-features=WebMCP"]
 
 
-# How long open_work waits for a started Chrome to answer: 40 tries, 0.25 s
-# apart, 10 s in all. zendriver's default (2.5 s) is too short for a freshly
-# updated Chrome or a Mac under heavy load; a warm Chrome answers in < 1 s.
+# How long open_work waits for a started Chrome to answer: tries 0.25 s apart
+# covering the time left in the call's deadline, and at least 40 (10 s).
+# zendriver's default (2.5 s) is too short for a freshly updated Chrome or a
+# Mac under heavy load; a warm Chrome answers in < 1 s. Covering the deadline
+# lets timeout_seconds bound the wait, so its message names timeout_seconds
+# (spec §2.1).
 CONNECTION_TRY_INTERVAL = 0.25
 CONNECTION_TRIES = 40
 
@@ -451,7 +454,16 @@ async def setup_device(tab, device):
         user_agent=ua, platform="Linux armv8l", user_agent_metadata=meta))
 
 
-def make_open_config(exe, directory, headless, webmcp):
+def connection_tries(seconds_left):
+    """Connection attempts for the time left: at least CONNECTION_TRIES."""
+    if seconds_left is None:
+        return CONNECTION_TRIES
+    import math
+    return max(CONNECTION_TRIES,
+               math.ceil(round(seconds_left / CONNECTION_TRY_INTERVAL, 6)))
+
+
+def make_open_config(exe, directory, headless, webmcp, seconds_left=None):
     """The zd.Config open_work launches with; extracted so the launch flags are
     unit-testable without Chrome (AC-W13)."""
     import zendriver as zd
@@ -463,7 +475,7 @@ def make_open_config(exe, directory, headless, webmcp):
         browser_args=webmcp_flags(webmcp)
         + ["--window-size=%d,%d" % WINDOW_SIZE],
         browser_connection_timeout=CONNECTION_TRY_INTERVAL,
-        browser_connection_max_tries=CONNECTION_TRIES,
+        browser_connection_max_tries=connection_tries(seconds_left),
     )
 
 
@@ -537,12 +549,14 @@ async def _launch(ctx, url, profile, headless, console, webmcp, device):
     h = True if headless is None else headless
     ctx.profile_dir = directory
     ctx.throwaway = throwaway
-    config = make_open_config(exe, directory, h, webmcp)
+    config = make_open_config(exe, directory, h, webmcp,
+                              ctx.deadline - time.monotonic())
     state.webmcp_setting = True if webmcp is None else webmcp
     state.device_setting = "desktop" if device is None else device
     b = zd.Browser(config)   # retained BEFORE awaiting start (finding 2)
     ctx.browser = b
     ctx.launch_began = True
+    state.waiting("Chrome did not answer")
     await b.start()
     ctx.handle = b._process
     state.browser = b

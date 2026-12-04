@@ -9,6 +9,7 @@ functions), so loading the definitions does not import it."""
 import datetime
 import functools
 import json
+import re
 import time
 from pathlib import Path
 from types import SimpleNamespace
@@ -507,13 +508,30 @@ def _load_script(script, script_path):
             f"{e.colno})") from None
 
 
+def _screenshot_path(path, project_ctx, in_project, overwrite):
+    """resolve_save_path for a screenshot step, its refusals worded for the
+    step rather than for save_to (review L4)."""
+    try:
+        return zf.resolve_save_path(path, project_ctx, in_project, overwrite)
+    except zf.SaveRefused as e:
+        text = str(e)
+        taken = re.match(r"save_to (.+) already exists", text)
+        if taken:
+            raise zf.SaveRefused(
+                f"screenshot {path!r}: {taken.group(1)} already exists. Give "
+                "each run of the step its own file with ${…} in the path, "
+                "such as \"shots/${n}.png\", or set \"overwrite\": true on "
+                "the step.") from None
+        raise zf.SaveRefused(
+            text.replace("save_to", "the screenshot path", 1)) from None
+
+
 def _screenshot_saver(project_ctx, in_project):
     def save(path, overwrite, data):
         if path is None:
             return zf.write_spill(project_ctx, "screenshot", "png", data,
                                   datetime.datetime.now())
-        target = zf.resolve_save_path(path, project_ctx, in_project,
-                                      overwrite)
+        target = _screenshot_path(path, project_ctx, in_project, overwrite)
         write = zf.write_replace if overwrite else zf.write_new
         write(target, data)
         return target
@@ -587,8 +605,8 @@ def browser_run(script=None, script_path=None, max_chars=20000,
         # A literal screenshot path is checked before anything runs, as
         # save_to is (spec §3.1).
         for step in _literal_screenshots(steps["steps"]):
-            zf.resolve_save_path(step["screenshot"], project_ctx,
-                                 save_in_project, step.get("overwrite", False))
+            _screenshot_path(step["screenshot"], project_ctx,
+                             save_in_project, step.get("overwrite", False))
     except _INVALID as e:
         return _err(e)
     deadline = time.monotonic() + timeout_seconds

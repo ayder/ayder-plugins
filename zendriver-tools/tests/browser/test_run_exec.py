@@ -266,7 +266,11 @@ def test_an_existing_screenshot_path_is_refused_before_the_run(
     r = _run(pctx, [{"goto": f"{fixture_server}/run_list.html"},
                     {"screenshot": "shots/a.png"}])
     assert isinstance(r, ToolError) and r.category == "validation"
-    assert "already exists; pass overwrite=true" in str(r)
+    assert str(r) == (
+        f"screenshot 'shots/a.png': {(shots / 'a.png').resolve()} already "
+        "exists. Give each run of the step its own file with ${…} in the "
+        "path, such as \"shots/${n}.png\", or set \"overwrite\": true on "
+        "the step.")
     out, _ = _ok(_run(pctx, [{"goto": f"{fixture_server}/run_list.html"},
                              {"screenshot": "shots/a.png",
                               "overwrite": True}]))
@@ -684,3 +688,19 @@ def test_an_eval_that_stores_no_value_says_so(fixture_server, pctx):
     assert out["notices"] == [{"step": "steps[1]", "name": "plan",
                                "notice": notice, "iterations": None}]
     assert notes[-1] == f"steps[1]: {notice}"
+
+
+def test_a_literal_screenshot_path_in_a_loop_names_the_fix(fixture_server,
+                                                          pctx):
+    """Review L4: the second iteration finds the first one's file."""
+    _text, partial = _failed(_run(pctx, [
+        {"goto": f"{fixture_server}/run_list.html"},
+        {"for_each": [1, 2], "as": "n", "steps": [
+            {"as": "shot", "screenshot": "shots/page.png"}]}]))
+    path = (Path(pctx.scratch_dir) / "shots" / "page.png").resolve()
+    assert partial["error"]["iteration"] == [1]
+    assert partial["error"]["message"] == (
+        f"screenshot 'shots/page.png': {path} already exists. Give each run "
+        "of the step its own file with ${…} in the path, such as "
+        "\"shots/${n}.png\", or set \"overwrite\": true on the step.")
+    assert partial["vars"]["shot"] == [str(path), None]

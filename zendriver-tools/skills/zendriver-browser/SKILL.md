@@ -9,11 +9,11 @@ Use `fetch_web` for static pages and documentation. Use the browser when a page 
 
 ## Core loop
 
-1. `browser_open(url)` starts Chrome (headless, throwaway profile) and sets its options: `profile`, `headless`, `console`, `webmcp`, `device`. It waits for the page to load.
+1. `browser_open(url)` starts Chrome (headless, throwaway profile: deleted at close, and started without Chrome's component updater and default apps) and sets its options: `profile`, `headless`, `console`, `webmcp`, `device`. It waits for the page to load.
 2. `browser_navigate(url)` moves the current tab to another URL and waits for it to load. Use it for every later page. With no browser running it starts one with `browser_open`'s defaults and says so; call `browser_open` first when you need other options.
 3. `browser_read()` returns the page's visible text; `browser_read(selector=...)` returns one element's. Read before you act, and read again afterwards to confirm the result.
 4. `browser_click(selector)` clicks the first visible match. `browser_type(selector, value)` replaces the value of the first visible text field that matches and reports how many characters it typed, never the value itself. `browser_press(key)` presses one real key (see Keys).
-5. `browser_close()` when the task is done.
+5. `browser_close()` when the task is done. Chrome is asked to close and exits by itself, which removes its temporary files.
 
 ## Tabs
 
@@ -39,6 +39,8 @@ The browser is a desktop by default: a 1920x1080 window, which leaves pages a vi
 - Pass `settle=true` to `browser_read` or `browser_eval` before extracting a long page, an infinite list or a page with lazy images. The tool scrolls down one screen at a time, waits after each scroll until nothing new is loading, waits for images to finish, scrolls back to where it was, then reads or evaluates.
 - Without `settle`, lazy content below the fold is often missing: images have no `src` yet and lists stop after their first batch.
 - Settling uses the call's `timeout_seconds` and keeps 3 s of it for the read. On a long page, raise `timeout_seconds` (for example to 60 or 120).
+- `settle` also accepts the strings `"true"` and `"false"`, and an object written as a JSON string (`'{"max_scrolls": 40}'`).
+- Settle scrolls with Chrome's own scrolling, out of the page's reach: a page that replaces `scrollTo` cannot stop it. When the window does not move, settle scrolls the page's real scroller (its body or its largest panel) and says which (below).
 - An object sets any of the options, each with no upper limit: `max_scrolls` (default 30), `idle_ms` (300), `max_wait_per_scroll_seconds` (1), `image_wait_seconds` (2), `selector`.
   - Raise `max_scrolls` when you need more of an infinite list than 30 screens hold: `settle={"max_scrolls": 100}`, with a higher `timeout_seconds`.
   - Set `selector` when the content scrolls inside a panel rather than the page (a results list beside a map, a chat, a sidebar): `settle={"selector": "#results"}`. Find the panel with `browser_eval`: the element whose `scrollHeight` is larger than its `clientHeight` and whose style has `overflow-y: auto` or `scroll`.
@@ -47,8 +49,10 @@ The browser is a desktop by default: a 1920x1080 window, which leaves pages a vi
   - `[Settle stopped at its time limit (timeout_seconds=…) …]`: raise `timeout_seconds`.
   - `[Settle stopped after N scrolls (max_scrolls) before reaching the bottom of the page …]`: raise `settle.max_scrolls` if you need what is further down.
   - `[Settle: the page was still loading after 1 s (max_wait_per_scroll_seconds) at N scrolls …]`: a slow site, or one that never stops loading (ads, live updates). Raise `settle.max_wait_per_scroll_seconds` if content arrives late.
+  - `[Settle: the page drew no frame within 1 s (max_wait_per_scroll_seconds) for the starting view and after N scrolls …]`: content that loads when scrolled into view may be missing. A busy machine can delay frames: raise `settle.max_wait_per_scroll_seconds`. If it says the tab was hidden instead, Chrome draws nothing for it and a longer wait does not help.
   - `[Settle: N images had not loaded after 2 s (image_wait_seconds) …]`: raise `settle.image_wait_seconds` if you need the images themselves; their addresses are usually there already. Hidden images (inside `display: none`) are not waited for.
-  - `[Settle: nothing could be scrolled (the window does not scroll) …]`: the page is an app layout whose content scrolls in a panel; set `settle.selector` to that panel.
+  - `[Settle: the window does not scroll; "#app" was scrolled instead. Set settle.selector to "#app".]`: the page scrolls in its body or a large panel, and settle scrolled that. Pass the named selector next time to skip the check.
+  - `[Settle: nothing could be scrolled (…does not scroll) …]`: nothing moved, so nothing further down loaded; it ends after two tries. When it names an element (`#app scrolls: set settle.selector to "#app"`), set `settle.selector` to it; with a `selector`, settle scrolls only that element and never picks another.
 - **Lists that keep only the visible rows** (virtualised lists, common in large tables and feeds) drop the far rows again once settle scrolls back, so a script run after settling sees only the first screen. For those, collect while scrolling in your own `browser_eval` loop: scroll the list a screen at a time, wait, and gather the rows into a `Map` keyed by an id until no new ones appear.
 - **Lazy images.** After settling, read each image's address in this order: `img.currentSrc || img.src`, then the common lazy attributes `data-src`, `data-lazy`, `data-original` and `srcset`, then any attribute whose name ends in `src` (some sites use their own, such as `xsrc`):
   `[...document.images].map(i => i.currentSrc || i.src || i.dataset.src || i.dataset.lazy || i.dataset.original || (i.srcset || '').trim().split(/\s+/)[0] || ([...i.attributes].find(a => /src$/i.test(a.name) && a.value) || {}).value || null)`
@@ -132,6 +136,7 @@ A script is `{"steps": [...], "result": "name"}`. Each step has one action:
 | `{"if": script, "then": […], "else": […]}` | runs `then` when the script's value is truthy, otherwise `else` | the value |
 | `{"repeat": […], "until": script, "max_iterations": 100}` | runs the steps, then `until`, until it is truthy | the iteration count |
 | `{"for_each": source, "as": item, "steps": […]}` | runs the steps once per item of a list | — |
+| `{"switch_tab": "newest"}`, `"opener"` or a tab id such as `"t3"` | makes that tab current for the steps after it (see Tabs in a run) | the tab's id |
 
 Any step may add `as` (store its result under that name), `name` (quoted in errors), `timeout_seconds` (default 30), `retries` and `retry_delay_seconds` (default 1). `click`, `type`, `press` and `webmcp_call` also take `navigation_start_seconds`.
 
@@ -143,16 +148,42 @@ Any step may add `as` (store its result under that name), `name` (quoted in erro
 - `$${` writes a literal `${`: `"value": "echo $${HOME}"` types `echo ${HOME}`.
 - Inside `eval`, `if` and `until`, read values as `vars.name`, never `${name}`: page data must not change a script. A JavaScript template literal such as `` `${a.href}` `` is fine, as long as `a` is not also a stored name.
 - Your script runs in the page's world, so on an untrusted page the values in `vars` that it uses may be seen by the page.
-- Every name in `${…}` must be one a step stores, or the item of a loop around the step; a typing mistake is caught before the run.
+- Every name in `${…}` must be one a step stores, the item of a loop around the step, or the item of a loop that ran before the step (after its loop, the item name is the list of its items); a typing mistake is caught before the run.
 
 **Loops.**
 - `for_each` takes a stored list, a property path to one (`"for_each": "plan.selected"`), or a literal list. Inside, the item is `${item}` and `vars.item`.
 - Inside a loop, a name stored there is this iteration's value: a `goto` can use the link the step before it found. Reading it before this iteration stored it fails ("link is not set in this iteration"); in `eval`, `vars.link` is then `undefined`.
 - After the loop, the name is the list of every iteration's value, with `null` where an iteration did not store it. Two names in one loop give parallel lists; zip them in a final `eval`: `vars.titles.map((t, i) => ({title: t, price: vars.prices[i]}))`. A loop inside a loop gives lists of lists.
+- After the loop, the item name (`as`) is the list of the items, one per iteration. A failed iteration keeps its item, though its stored values become `null`, and a failure that ends the run keeps the items up to it. So the lists line up: zip the items with the results to see which page gave what, or which one failed: `vars.link.map((url, i) => ({url, product: vars.product[i]}))`. A step that reads the item name before its loop has run is refused before the run; `result` may name it.
 - `lists.name` in `eval`, `if` and `until` holds the values of the loop's finished iterations; in `until`, the iteration that just ended is included: `"until": "lists.rows.flat().length >= 100"`.
 - `"on_error": "continue"` on a loop records a failing iteration in `errors` and goes on to the next item; that iteration's values become `null` in every list. The default, `"stop"`, ends the run at the first failure, which suits form flows. The output's line after the header counts the failures: `2 of 30 iterations failed; see errors.`
 - `repeat … until` is the loop for "next page" flows. Store whether there is a next page before clicking it, and stop on that value: `{"repeat": [{"as": "rows", "eval": "…"}, {"as": "more", "eval": "!!document.querySelector('a.next')"}, {"if": "vars.more", "then": [{"click": "a.next"}]}], "until": "!vars.more"}`. `until` runs at the end of each iteration, after the click, on the next page, and sees the iteration's values; a condition that reads the page there would end the loop before the last page is read. Reaching `max_iterations` fails the step; raise it for longer runs. A failing `until` fails the repeat even under `continue`.
 - In a paging loop, `"on_error": "continue"` cannot skip a page: the next page is reached only through the one that failed. A failed iteration leaves `more` unset, so the loop ends there with the failure in `errors`. Put `retries` on the step that can fail (a `wait_for`, an `eval`) instead.
+
+**Tabs in a run.** A run acts on the current tab. A step that opens a tab (a popup, a `target="_blank"` link) leaves the run where it is; `switch_tab` moves it:
+- `"newest"` waits, within the step's `timeout_seconds`, for a tab the current tab opened since the run started or last switched, and switches to the newest such tab.
+- `"opener"` switches back to the tab the run came from: the tab that opened the one the run last switched into, or the tab the run started in.
+- A tab id such as `"t3"` switches to that tab; `${…}` works there too.
+- A popup that closes itself on its last button hands the run back to the tab that opened it (see Tabs), so put `{"switch_tab": "opener"}` straight after the popup's last action: it switches back when the popup stays open, and does nothing harmful when it already closed.
+- When a run ends in another tab than it started in, the output says `[The run ended in tab t2; it started in t1.]`, and your next calls act on that tab.
+
+A sign-in popup, in a profile the user has already signed in to with the identity provider (ask the user before you confirm anything on their behalf):
+
+```json
+{
+  "steps": [
+    {"goto": "https://app.example/login"},
+    {"click": "button.sign-in-with-provider"},
+    {"switch_tab": "newest"},
+    {"wait_for": "button#continue"},
+    {"click": "button#continue"},
+    {"switch_tab": "opener"},
+    {"wait_for": ".account-menu", "timeout_seconds": 20},
+    {"as": "user", "read": ".account-menu"}
+  ],
+  "result": "user"
+}
+```
 
 **Retries act again.** A retried step runs its action again: a retried click clicks again, a retried submit submits again. `retries` on a `for_each`, `if` or `repeat` runs the whole container again from the start, so iterations that already ran click and submit again. Put `retries` on the single step that can fail (a `wait_for`, an `eval`), not on a loop with side effects.
 
@@ -160,7 +191,7 @@ Any step may add `as` (store its result under that name), `name` (quoted in erro
 
 **Output.** `{"result": …, "vars": {…}, "errors": […], "notices": […], "error": null}`. `result` is the name the script's `"result"` field gives, or all of `vars` without one. `notices` lists the limits steps hit, such as a settle that stopped at `max_scrolls`, and an `eval` with `as` whose script ends with no value, once per step with the iterations; they are also printed after the header. `save_to` writes the whole object to a file; a large one is saved whole to a file automatically. On a failure the tool returns an error naming the step, its iteration, the page and the message, and saves the partial output (what was collected so far) to a file it names. The browser stays open on the page where the run stopped, so you can look at it with `browser_read` or `browser_eval`, fix the script and run it again.
 
-**Worked example.** Product prices from every item of a list page, skipping pages that fail:
+**Worked example.** Product prices from every item of a list page, skipping pages that fail and naming them:
 
 ```json
 {
@@ -176,9 +207,12 @@ Any step may add `as` (store its result under that name), `name` (quoted in erro
         "({name: document.title, price: p.innerText, url: location.href})"
       ]}
     ]},
-    {"as": "products", "eval": "vars.product.filter(p => p !== null)"}
+    {"as": "out", "eval": [
+      "({products: vars.product.filter(p => p !== null),",
+      "  failed: vars.link.filter((url, i) => vars.product[i] === null)})"
+    ]}
   ],
-  "result": "products"
+  "result": "out"
 }
 ```
 

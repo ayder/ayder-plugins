@@ -14,6 +14,7 @@ from pathlib import Path
 
 import zendriver_tools_chrome as chrome
 import zendriver_tools_console as zconsole
+import zendriver_tools_leftovers as zleft
 import zendriver_tools_profiles as profiles
 import zendriver_tools_state as state
 import zendriver_tools_webmcp as zwebmcp
@@ -406,20 +407,40 @@ async def wait_webmcp_response(invocation_id, deadline, name):
                 f"WebMCP tool '{name}' did not answer")
 
 
-def close_worker(b, handle, directory, throwaway, end):
+def close_worker(b, handle, directory, throwaway, end, leftovers=None):
     """One executor worker owns the WHOLE normal shutdown: it takes
-    cleanup_mutex BEFORE stop() (which itself signals the child), runs
-    stop() on the loop and awaits it, confirms the reap through the
-    recorded handle, deletes only an owned throwaway dir, resets state.
-    Runs in an executor worker, never on the daemon loop thread."""
+    cleanup_mutex BEFORE stop(), runs stop() on the loop and awaits it
+    (Browser.close), lets Chrome exit by itself for up to CLOSE_WAIT_SECONDS,
+    then terminates and kills as before, confirms the reap through the
+    recorded handle, deletes only an owned throwaway dir and Chrome's
+    singleton folder (D55), resets state. Runs in an executor worker, never on the
+    daemon loop thread."""
     import shutil
+    import subprocess
     with state.cleanup_mutex:
         try:
+            if leftovers is not None and handle is not None \
+                    and handle.poll() is None:
+                leftovers.read()    # if still unknown, while it runs
+        except Exception:
+            pass
+        try:
+            # zendriver's stop() sends Browser.close and then terminates at
+            # once, before Chrome can exit by itself and remove its
+            # singleton folder; the handle is ours to end (D55).
+            b._process = None
             fut = asyncio.run_coroutine_threadsafe(b.stop(), state.loop)
             fut.result(timeout=max(0.0, end - time.monotonic()))
         except Exception:
             pass
         if handle is not None:
+            try:
+                handle.wait(timeout=max(0.0, min(
+                    CLOSE_WAIT_SECONDS, end - time.monotonic())))
+            except subprocess.TimeoutExpired:
+                pass
+            except Exception:
+                pass
             try:
                 if handle.poll() is None:
                     handle.terminate()
@@ -433,7 +454,12 @@ def close_worker(b, handle, directory, throwaway, end):
         reaped = handle is None or handle.poll() is not None
         if throwaway and reaped and directory is not None:
             shutil.rmtree(directory, ignore_errors=True)
+        if reaped and leftovers is not None:
+            leftovers.remove()
         state.clear_browser()
+
+
+CLOSE_WAIT_SECONDS = zleft.CLOSE_WAIT_SECONDS
 
 
 def webmcp_flags(webmcp):
@@ -511,7 +537,19 @@ def connection_tries(seconds_left):
                math.ceil(round(seconds_left / CONNECTION_TRY_INTERVAL, 6)))
 
 
-def make_open_config(exe, directory, headless, webmcp, seconds_left=None):
+# A throwaway profile starts without what a fresh profile leaves in the
+# user's temp folders when its Chrome is killed (D55, the user's
+# decisions): the component updater (url_fetcher and Unpacker folders),
+# the default apps (.com.google.Chrome.XXXXXX CRX files) and the app-bundle
+# clone. zendriver merges every --disable-features into its own single
+# switch (merge_disable_features_args), as Chrome reads only the last one.
+# A named profile keeps Chrome's defaults.
+THROWAWAY_FLAGS = ["--disable-component-update", "--disable-default-apps",
+                   "--disable-features=MacAppCodeSignClone"]
+
+
+def make_open_config(exe, directory, headless, webmcp, seconds_left=None,
+                     throwaway=False):
     """The zd.Config open_work launches with; extracted so the launch flags are
     unit-testable without Chrome (AC-W13)."""
     import zendriver as zd
@@ -521,7 +559,8 @@ def make_open_config(exe, directory, headless, webmcp, seconds_left=None):
         headless=headless,
         browser_executable_path=str(exe),
         browser_args=webmcp_flags(webmcp)
-        + ["--window-size=%d,%d" % WINDOW_SIZE],
+        + ["--window-size=%d,%d" % WINDOW_SIZE]
+        + (THROWAWAY_FLAGS if throwaway else []),
         browser_connection_timeout=CONNECTION_TRY_INTERVAL,
         browser_connection_max_tries=connection_tries(seconds_left),
     )
@@ -650,16 +689,49 @@ async def sync_tabs():
     pages = {i.target_id: i for i in infos if i.type_ == "page"}
     for ts in list(state.tabs.values()):
         if ts.tab.target_id not in pages:
-            now = state.remove_tab(ts, by_itself=True)
-            if now is not None:
-                # The current tab closed by itself; this listing call shows
-                # it, and acts on the new current tab (D50).
-                state.tab_notice = _changed_notice(ts.id, now.id)
-                state.make_current(now)
-                await activate(now)
-    for info in pages.values():
-        await adopt(info)
+            await _gone(ts)
+    for info in list(pages.values()):
+        try:
+            await adopt(info)
+        except Exception as e:
+            # A listing never fails because a tab went away during it
+            # (plan 5.10): a target that is gone is skipped, as a tab that
+            # closed by itself.
+            if not await _target_gone(info.target_id, e):
+                raise
+            pages.pop(info.target_id, None)
+            ts = next((t for t in state.tabs.values()
+                       if t.tab.target_id == info.target_id), None)
+            if ts is not None:
+                await _gone(ts)
     return pages
+
+
+async def _gone(ts):
+    """A listed tab whose target is gone: removed as one that closed by
+    itself. If it was current, this listing call shows it and acts on the
+    new current tab (D50)."""
+    now = state.remove_tab(ts, by_itself=True)
+    if now is not None:
+        state.tab_notice = _changed_notice(ts.id, now.id)
+        state.make_current(now)
+        await activate(now)
+
+
+async def _target_gone(target_id, exc):
+    """Whether a target whose adoption failed with exc is gone: its session
+    was detached, or Chrome no longer lists it. When Chrome cannot be asked,
+    it is not (the caller's error stands)."""
+    from zendriver import cdp
+    first = exc.args[0] if getattr(exc, "args", None) else None
+    if isinstance(first, str) and first.startswith(
+            "target session was detached"):
+        return True
+    try:
+        infos = await state.browser.connection.send(cdp.target.get_targets())
+    except Exception:
+        return False
+    return all(i.target_id != target_id for i in infos)
 
 
 def _changed_notice(closed, now):
@@ -670,6 +742,9 @@ def _changed_notice(closed, now):
 # is theirs to register, not the page-opened-tab handler's.
 _creating = 0
 _adopting = {}          # target id -> the task registering that tab
+# Targets this plugin closed (close_tab): Chrome can still list one for a
+# moment after Target.closeTarget, and it is not a new tab (plan 5.10).
+_closed = set()
 
 
 def _known(target_id):
@@ -691,16 +766,65 @@ async def _on_target_created(event):
 
 async def adopt(info):
     """Register a page target that has no tab yet, once, however many
-    callers ask (the handler and browser_tabs's reconcile)."""
-    if state.browser is None or _known(info.target_id):
+    callers ask (the handler and browser_tabs's reconcile). A tab is
+    registered before its set-up ends (capture, focus emulation, device,
+    WebMCP, bringing the current tab back), so a set-up in flight is waited
+    for even when the tab is known: a call that lists or switches tabs then
+    sees them set up (advice-5, plan 5.9). For a known tab that wait is
+    bounded by SETUP_WAIT_SECONDS: a page that shows a dialog as it loads
+    never finishes its set-up, and must not block the listing, nor closing
+    that tab (phase 5 review M2)."""
+    if state.browser is None or info.target_id in _closed:
         return
     task = _adopting.get(info.target_id)
     if task is None:
+        if _known(info.target_id):
+            return
         task = asyncio.ensure_future(_adopt(info))
         _adopting[info.target_id] = task
         task.add_done_callback(
-            lambda _t, tid=info.target_id: _adopting.pop(tid, None))
-    await asyncio.shield(task)
+            lambda _t, tid=info.target_id: _adopted(tid, _t))
+    # Until the tab is registered, its registration is waited for in full,
+    # as before 5.9; from then on its set-up only within the bound.
+    while not task.done() and not _known(info.target_id):
+        await asyncio.wait({task}, timeout=0.05)
+    if task.done():
+        await task      # its result, or its error for sync_tabs (5.10)
+    else:
+        await _bounded(task)
+
+
+def _adopted(target_id, task):
+    """A set-up ended: forget it, and take its error, which a caller that
+    stopped waiting at the bound will not."""
+    _adopting.pop(target_id, None)
+    if not task.cancelled():
+        task.exception()
+
+
+# How long a call waits for a registered tab's set-up in flight before it
+# goes on without it (phase 5 review M2). The slowest set-up measured under
+# load took about 0.4 s (advice-5); a page showing a dialog never finishes.
+SETUP_WAIT_SECONDS = 3
+
+
+async def _bounded(task):
+    """Wait for a set-up task up to SETUP_WAIT_SECONDS, then go on with it
+    still running. An error it ends with within the bound is raised."""
+    try:
+        await asyncio.wait_for(asyncio.shield(task), SETUP_WAIT_SECONDS)
+    except asyncio.TimeoutError:
+        pass
+
+
+async def adoptions():
+    """Wait for every tab set-up in flight, for a call that switches to a
+    tab it did not list first (browser_run's switch_tab; plan 5.9), each up
+    to SETUP_WAIT_SECONDS (phase 5 review M2)."""
+    tasks = list(_adopting.values())
+    if tasks:
+        await asyncio.gather(*(_bounded(t) for t in tasks),
+                             return_exceptions=True)
 
 
 async def _adopt(info):
@@ -741,7 +865,8 @@ async def stop_browser(deadline):
     try:
         await asyncio.get_running_loop().run_in_executor(
             None, close_worker, state.browser, state.handle,
-            state.profile_dir, state.profile_kind == "throwaway", deadline)
+            state.profile_dir, state.profile_kind == "throwaway", deadline,
+            state.leftovers)
     finally:
         _stopping = False
 
@@ -757,6 +882,7 @@ async def _on_target_destroyed(event):
     it, including the choice of a new current tab and stopping the browser
     after the last one (spec §8.1, U4). The plugin's own closes have
     removed their tab already."""
+    _closed.discard(event.target_id)   # its close is over (plan 5.10)
     if _stopping or state.browser is None:
         return
     ts = next((t for t in state.tabs.values()
@@ -778,7 +904,11 @@ async def _on_target_destroyed(event):
             await stop
             return
         now = state.remove_tab(ts, by_itself=True)
-        if call is not None:
+        if call is not None and call.loose and now is not None:
+            # A switch_tab step does not hold its tab (D52): the run goes
+            # on from the tab that became current; the step says where.
+            state.make_current(now)
+        elif call is not None:
             call.tab_gone(state.current_id)
         elif now is not None:
             # Between calls: the next tool's output says so (D50).
@@ -799,6 +929,7 @@ async def close_tab(ts, deadline):
     if list(state.tabs) == [ts.id]:
         await stop_browser(deadline)
         return None
+    _closed.add(ts.tab.target_id)
     await state.browser.connection.send(
         cdp.target.close_target(ts.tab.target_id))
     now = state.remove_tab(ts)
@@ -868,7 +999,7 @@ async def _launch(ctx, url, profile, headless, console, webmcp, device):
     ctx.profile_dir = directory
     ctx.throwaway = throwaway
     config = make_open_config(exe, directory, h, webmcp,
-                              ctx.deadline - time.monotonic())
+                              ctx.deadline - time.monotonic(), throwaway)
     state.webmcp_setting = True if webmcp is None else webmcp
     state.device_setting = "desktop" if device is None else device
     b = zd.Browser(config)   # retained BEFORE awaiting start (finding 2)
@@ -877,8 +1008,16 @@ async def _launch(ctx, url, profile, headless, console, webmcp, device):
     state.waiting("Chrome did not answer")
     await _start_watching(b, exe)
     ctx.handle = b._process
+    # Its singleton folder, removed after it exits (D55).
+    ctx.leftovers = zleft.Leftovers(directory)
+    ctx.leftovers.read()
     state.browser = b
     state.handle = b._process
+    state.leftovers = ctx.leftovers
+    try:
+        state.cdp_url = b.websocket_url
+    except Exception:
+        state.cdp_url = None
     state.profile_dir = directory
     state.profile_kind = kind
     state.headless_setting = h

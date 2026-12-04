@@ -1,0 +1,19 @@
+<!doctype html>
+<html>
+<head><title>Sign-in Opener</title></head>
+<body>
+<!-- switch_tab in a run (D52, AC-10b). The sign-in popup opens 500 ms
+     after the click, as a page that asks its server first; data-ms is how
+     long the popup takes to close after its submit (-1: it stays). #old
+     opens a popup at once, for one opened before a run. #blink opens a
+     tab that the opener closes again 1 s later, as a popup that came and
+     went (phase 5 review L2). -->
+<h1>Sign-in Opener</h1>
+<button id="sign-in" data-ms="1500"
+        onclick="setTimeout(() => window.open('tabs_signin_popup.html?ms=' + this.dataset.ms), 500)">sign in</button>
+<button id="old" onclick="window.open('tabs_signin_popup.html?ms=-1')">old popup</button>
+<button id="blink"
+        onclick="const w = window.open('page.html'); setTimeout(() => w.close(), 1000)">blink</button>
+<p id="who"></p>
+</body>
+</html>

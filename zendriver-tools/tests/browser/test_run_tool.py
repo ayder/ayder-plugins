@@ -66,9 +66,12 @@ def expected_output(base):
     result = {"items": 3, "products": products}
     return {
         "result": result,
-        "vars": {"plan": plan, "products": products, "result": result},
+        "vars": {"plan": plan, "products": products, "result": result,
+                 # The loop's items, the failed iteration's included (D53).
+                 "item": plan["selected"]},
         "errors": [{
             "step": "steps[2].steps[1]", "name": None, "iteration": [1],
+            "tab": "t1",
             "url": f"{base}/run_item.html?n=2",
             "message": "the step exceeded its deadline (timeout_seconds=1): "
                        "selector '.price' not visible. Raise the step's "

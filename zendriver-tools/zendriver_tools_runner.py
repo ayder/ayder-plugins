@@ -24,6 +24,7 @@ import time
 import urllib.parse
 
 import zendriver_tools_actions as actions
+import zendriver_tools_browser as zb
 import zendriver_tools_keys as zkeys
 import zendriver_tools_settle as zsettle
 import zendriver_tools_state as state
@@ -31,7 +32,7 @@ import zendriver_tools_validation as v
 
 ACTIONS = ("goto", "wait_for", "eval", "read", "click", "type", "press",
            "settle", "webmcp_call", "for_each", "if", "repeat", "sleep",
-           "webmcp_list", "screenshot")
+           "webmcp_list", "screenshot", "switch_tab")
 COMMON = ("as", "name", "timeout_seconds", "retries", "retry_delay_seconds")
 NAVIGATING = ("click", "type", "press", "webmcp_call")
 # The keys an action takes besides its own and the common ones.
@@ -47,7 +48,10 @@ EXTRA = {
 CONTAINERS = ("for_each", "if", "repeat")
 # The keys whose string values take ${…} (§4.3); arguments are walked.
 SUBSTITUTED = ("goto", "wait_for", "read", "click", "type", "value", "press",
-               "selector", "screenshot")
+               "selector", "screenshot", "switch_tab")
+# What switch_tab takes (D52; advice-4 D): a literal is checked before the
+# run, a ${…} value when the step runs.
+TAB_TARGET = re.compile(r"^(?:newest|opener|t[1-9][0-9]*)$")
 TOP_KEYS = ("steps", "result", "max_nesting")
 DEFAULT_MAX_NESTING = 3
 
@@ -111,6 +115,7 @@ class _Checker:
         # it are done.
         self.position = 0
         self.set_at = {}       # name -> the earliest position it is set
+        self.item_set_at = {}  # item name -> the earliest end of its loop
 
 
     def problem(self, where, message):
@@ -134,10 +139,13 @@ class _Checker:
             self._step(step, path, level, loops)
         finally:
             a = step.get("as")
-            if (isinstance(a, str) and IDENTIFIER.match(a)
-                    and "for_each" not in step):
+            if isinstance(a, str) and IDENTIFIER.match(a):
                 done = self.position + 0.5
-                self.set_at[a] = min(self.set_at.get(a, done), done)
+                if "for_each" in step:
+                    self.item_set_at[a] = min(
+                        self.item_set_at.get(a, done), done)
+                else:
+                    self.set_at[a] = min(self.set_at.get(a, done), done)
 
     def _step(self, step, path, level, loops):
         name = step.get("name")
@@ -292,16 +300,16 @@ class _Checker:
             self.problem(where, str(e))
 
     def a_settle(self, step, value, where, *_):
-        if value is False:
-            self.problem(where, "settle must be true or an options object")
-            return
         try:
-            zsettle.check_settle(value)
+            options = zsettle.check_settle(value)
         except v.ValidationError as e:
             self.problem(where, str(e))
             return
-        if isinstance(value, dict) and isinstance(value.get("selector"), str):
-            self.placeholders(value["selector"], where, "settle.selector")
+        if options is None:     # false, or a "false" string
+            self.problem(where, "settle must be true or an options object")
+            return
+        if isinstance(options.get("selector"), str):
+            self.placeholders(options["selector"], where, "settle.selector")
 
     def a_webmcp_call(self, step, value, where, *_):
         self.string(step, "webmcp_call", where)
@@ -407,6 +415,15 @@ class _Checker:
         if value is not True:
             self.problem(where, "webmcp_list must be true")
 
+    def a_switch_tab(self, step, value, where, *_):
+        target = self.string(step, "switch_tab", where)
+        if (target is not None and "${" not in target
+                and not TAB_TARGET.match(target)):
+            near = _closest(target, ["newest", "opener"])
+            hint = f'; did you mean "{near}"?' if near else ""
+            self.problem(where, 'switch_tab must be "newest", "opener" or a '
+                         f'tab id such as "t3"{hint}')
+
     def a_screenshot(self, step, value, where, *_):
         if value is not None:
             self.string(step, "screenshot", where)
@@ -458,8 +475,12 @@ class _Checker:
                                  f'"{name}" before this one')
                 continue
             if name in item_names:
-                self.problem(where, f"{what}: {name} is the item of a loop "
-                             "that does not contain this step")
+                # After its loop, the item name is the list of its items
+                # (D53).
+                if self.item_set_at.get(name, position) >= position:
+                    self.problem(where, f"{what}: {name} is the item of a "
+                                 "loop that has not run yet here; move this "
+                                 f'step after the for_each with as "{name}"')
             else:
                 self.problem(where, f"{what}: {name} is not the as name of "
                              "any step or loop")
@@ -471,17 +492,20 @@ class _Checker:
                                  f"substitution; use vars.{name} inside "
                                  f"{key} scripts, or rename the script's own "
                                  "variable")
-        if result is not None and result not in stored_names:
-            if result in item_names:
-                self.problem("result", f'result "{result}" names a loop\'s '
-                             "item, which is set only inside its loop")
-            else:
-                self.problem("result", f'result "{result}" names no step\'s '
-                             "as")
+        if (result is not None and result not in stored_names
+                and result not in item_names):
+            self.problem("result", f'result "{result}" names no step\'s as')
 
 
 KEYS = (set(COMMON) | {"navigation_start_seconds"}
         | {x for e in EXTRA.values() for x in e})
+
+
+def _loose(step):
+    """A switch_tab to "opener" or an id does not hold the run's tab
+    (D52): a popup closing during it, or just before it, cannot fail it."""
+    target = step.get("switch_tab")
+    return isinstance(target, str) and target != "newest"
 
 
 def _closest(word, choices):
@@ -621,7 +645,15 @@ def script_names(script):
         for i, step in enumerate(steps):
             here = f"{path}[{i}]"
             if "for_each" in step:
-                items[here] = step["as"]
+                # The item name has the loop as its home (D53): after the
+                # loop it is the list of items, which enclosing loops collect.
+                item = step["as"]
+                items[here] = item
+                if item not in stored:
+                    stored.append(item)
+                for loop in loops:
+                    if item not in collected[loop]:
+                        collected[loop].append(item)
                 collected[here] = []
                 walk(step["steps"], f"{here}.steps", loops + [here])
             else:
@@ -651,6 +683,9 @@ class _Frame:
         self.index = -1
         self.current = {}
         self.lists = {name: [] for name in collected}
+        if item_name is not None:
+            # The items of the finished iterations (D53).
+            self.lists[item_name] = []
         # While a repeat's until runs: whether the iteration that just
         # finished is discarded (it counts in `lists`, review L6), else None.
         self.finishing = None
@@ -687,6 +722,10 @@ class Variables:
         for name in frame.collected:
             frame.lists[name].append(
                 None if discard else frame.current.get(name))
+        if frame.item_name is not None:
+            # A failed iteration keeps its item, so errors map to items
+            # (D53).
+            frame.lists[frame.item_name].append(frame.item)
         frame.current = {}
 
     def exit_loop(self, frame):
@@ -695,6 +734,10 @@ class Variables:
         home = self.frames[-1].current if self.frames else self.top
         for name in frame.collected:
             home[name] = frame.lists[name]
+        if frame.item_name is not None:
+            # After the loop, its item name is the list of its items; a
+            # later sibling loop with the same name replaces it (D53).
+            home[frame.item_name] = frame.lists[frame.item_name]
 
     def iteration(self):
         """The running loops' indexes, outermost first; None outside."""
@@ -724,8 +767,8 @@ class Variables:
         if name in self.top:
             return self.top[name]
         if name in self.item_names:
-            raise VariableError(f"{name} is a loop's item; it is set only "
-                                "inside its loop")
+            raise VariableError(f"{name} is not set yet: it is a loop's "
+                                "item, set once that loop has run")
         raise VariableError(f"{name} is not set; no step has stored it yet")
 
     def read(self, expression):
@@ -763,8 +806,8 @@ class Variables:
         return merged
 
     def output(self):
-        """The output's vars: every stored name, null when never set. Loop
-        items are not included."""
+        """The output's vars: every stored name, loop item names included
+        (D53), null when never set."""
         return {name: self.top.get(name) for name in self.stored}
 
     # -- substitution (§4.3, U7) --
@@ -906,6 +949,18 @@ class Runner:
         # The deadlines in force, as (time, step path or None for the run,
         # timeout_seconds): the run's, then each container step's own.
         self.limits = [(deadline, None, timeout_seconds)]
+        # switch_tab (D52): the tab the run started in, the tab it last
+        # switched into, the highest tab number at the start or the last
+        # switch ("newest" picks only above it), and tab ids by target, to
+        # name a closed opener.
+        start = state.acting()
+        self.start_id = start.id if start is not None else None
+        self.switched = None
+        self.mark = state._next_tab - 1
+        self.known = {}
+        self._remember()
+        # The tab the run ended in, when not the one it started in.
+        self.ended_in = None
 
     async def run(self):
         """Returns the output object (§4.5)."""
@@ -918,6 +973,12 @@ class Runner:
             await self._steps(self.script["steps"], "steps")
         except StepFailed as e:
             error = e.error
+        # The current tab, not the call's: after a close the call's tab is
+        # the closed one (phase 5 review L1).
+        end = state.current() if state.browser is not None else None
+        if end is not None and end.id != self.start_id:
+            # The agent's next call acts there (advice-4 B).
+            self.ended_in = end.id
         out = self.vars.output()
         result = None
         if error is None:
@@ -956,8 +1017,10 @@ class Runner:
             return None
 
     async def _failed(self, step, path, message, ends=None):
+        here = state.acting() if state.browser is not None else None
         return StepFailed({"step": path, "name": step.get("name"),
                            "iteration": self.vars.iteration(),
+                           "tab": here.id if here is not None else None,
                            "url": await self._url(), "message": message},
                           ends)
 
@@ -1081,10 +1144,23 @@ class Runner:
         call = state.current_call
         if call is not None and call.tab_closed is not None:
             sent = self._sent(call)
-            if sent is None:
+            closed, now = call.tab_closed
+            if (_loose(step) and now is not None
+                    and (sent is None or sent[0] != "script")):
+                # The tab closed between steps, and this switch_tab says
+                # where the run goes (D52): it does not fail on it.
+                if sent is not None:
+                    kind, s_step, s_path = sent
+                    self._notice(s_step, s_path,
+                                 state.sent_notice(kind, closed, now))
+                call.ts = state.current()
+                call.tab_closed = None
+                call.sent = None
+            elif sent is None:
                 raise await self._tab_failed(step, path)
-            # The tab closed after the step before had sent its action.
-            await self._sent_then_closed(call, sent)
+            else:
+                # The tab closed after the step before had sent its action.
+                await self._sent_then_closed(call, sent)
         code = _lost_browser()
         if code is not None:
             raise await self._browser_failed(step, path, code)
@@ -1176,6 +1252,7 @@ class Runner:
         if call is not None:
             call.step = (step, path)
             call.sent = None
+            call.loose = _loose(step)
         # The step runs as its own task, which a closing tab stops (D50).
         task = asyncio.ensure_future(act(deadline))
         if call is not None:
@@ -1218,6 +1295,130 @@ class Runner:
             if call is not None:
                 call.target = None
                 call.step = None
+                call.loose = False
+
+    # -- switch_tab (D52, spec §8.1) --
+
+    def _remember(self):
+        for ts in state.tabs.values():
+            self.known[ts.tab.target_id] = ts.id
+
+    @staticmethod
+    def _open_tabs():
+        """The open tabs by id and URL, not title (advice-4 F)."""
+        rows = [f"{ts.id} {ts.url or 'about:blank'}"
+                + (" (current)" if ts.id == state.current_id else "")
+                for ts in state.tabs.values()]
+        return f"The open tabs: {', '.join(rows)}."
+
+    async def _newest(self, step, deadline):
+        """The newest open tab the run's tab opened since the mark; waits
+        for one within the step's deadline."""
+        here = state.acting()
+        own = step.get("timeout_seconds", DEFAULT_STEP_TIMEOUT)
+        began = time.monotonic()
+        state.waiting(f"no tab opened from {here.id}")
+        while True:
+            found = [t for t in state.tabs.values()
+                     if t.opener is not None
+                     and t.opener == here.tab.target_id
+                     and int(t.id[1:]) > self.mark]
+            if found:
+                return max(found, key=lambda t: int(t.id[1:]))
+            gone = [i for i, opener in state.closed.items()
+                    if opener is not None and opener == here.tab.target_id
+                    and int(i[1:]) > self.mark]
+            if gone:
+                # A popup that came and went: waiting longer cannot help
+                # (phase 5 review L2).
+                last = max(gone, key=lambda i: int(i[1:]))
+                raise actions.ActionError(
+                    f'switch_tab "newest": tab {last}, opened from {here.id}, '
+                    f"closed before the run could switch to it. "
+                    f"{self._open_tabs()}")
+            now = time.monotonic()
+            if now >= deadline - 0.05:
+                if deadline >= began + own - 0.5:
+                    raise actions.ActionError(
+                        f"No tab opened from {here.id} within {_n(own)} s "
+                        "(timeout_seconds). Raise the step's "
+                        f"timeout_seconds. {self._open_tabs()}")
+                raise state.DeadlineExpired(
+                    f"no tab opened from {here.id}. {self._open_tabs()}")
+            if _lost_browser() is not None:
+                raise _BrowserLost()
+            await asyncio.sleep(min(0.05, max(0.0, deadline - 0.05 - now)))
+
+    def _opener(self):
+        """The tab the run came from: the opener of the tab it last
+        switched into, or the tab it started in."""
+        base = self.switched
+        if base is None:
+            ts = state.tabs.get(self.start_id)
+            if ts is None:
+                raise actions.ActionError(
+                    f'switch_tab "opener": tab {self.start_id}, where the '
+                    f"run started, is closed. {self._open_tabs()}")
+            return ts
+        if base.opener is None:
+            # The run came from no other tab: it is already where it came
+            # from, which counts as success (D52; phase 5 review L3).
+            if state.tabs.get(base.id) is base:
+                return base
+            raise actions.ActionError(
+                f'switch_tab "opener": tab {base.id}, where the run is, is '
+                f"closed. {self._open_tabs()}")
+        ts = next((t for t in state.tabs.values()
+                   if t.tab.target_id == base.opener), None)
+        if ts is None:
+            name = self.known.get(base.opener)
+            who = (f"tab {name}, which opened {base.id}," if name
+                   else f"the tab that opened {base.id}")
+            raise actions.ActionError(
+                f'switch_tab "opener": {who} is closed. {self._open_tabs()}')
+        return ts
+
+    async def _switch_tab(self, step, deadline):
+        raw = step["switch_tab"]
+        target = self.vars.substitute(raw)
+        if target != raw and not TAB_TARGET.match(target):
+            raise actions.ActionError(
+                f"switch_tab {raw} is {target!r}, not \"newest\", "
+                '"opener" or a tab id such as "t3"')
+        call = state.current_call
+        if target == "newest" and call is not None:
+            # It waits on the run's tab, so a close of that tab fails it
+            # (D50).
+            call.loose = False
+        while True:
+            if target == "newest":
+                ts = await self._newest(step, deadline)
+            elif target == "opener":
+                ts = self._opener()
+            else:
+                ts = state.tabs.get(target)
+                if ts is None:
+                    raise actions.ActionError(
+                        f"switch_tab: no open tab has the id {target!r}. "
+                        f"{self._open_tabs()}")
+            # A tab the page just opened may still be being set up (plan
+            # 5.9).
+            await zb.adoptions()
+            if state.tabs.get(ts.id) is ts:
+                break
+            # It closed during that wait (phase 5 review M1): "newest" looks
+            # again, and fails at once naming it if no other tab came.
+            if target != "newest":
+                raise actions.ActionError(
+                    f"switch_tab: tab {ts.id} closed before the run could "
+                    f"switch to it. {self._open_tabs()}")
+        state.waiting(None)
+        state.make_current(ts)
+        self._remember()
+        self.switched = ts
+        self.mark = state._next_tab - 1
+        await zb.activate(ts)
+        return ts.id
 
     async def _act(self, step, path, action, deadline):
         sub = self.vars.substitute
@@ -1238,6 +1439,11 @@ class Runner:
                 if _lost_browser() is not None:
                     raise _BrowserLost()
                 await asyncio.sleep(min(0.1, end - now, deadline - now))
+        if action == "switch_tab":
+            if state.browser is None:
+                raise actions.ActionError(
+                    "no browser is running; a goto step starts one")
+            return await self._switch_tab(step, deadline)
         if action == "goto":
             raw = step["goto"]
             url = sub(raw)

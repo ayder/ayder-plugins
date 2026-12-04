@@ -83,6 +83,18 @@ def test_the_header_counts_the_problems():
     ({"press": "Entr"}, "unknown key 'Entr'; closest: Enter"),
     ({"press": "a", "modifiers": ["Hyper"]}, "unknown modifier 'Hyper'"),
     ({"settle": False}, "settle must be true or an options object"),
+    ({"settle": "false"}, "settle must be true or an options object"),
+    ({"switch_tab": "newset"}, 'switch_tab must be "newest", "opener" or '
+     'a tab id such as "t3"; did you mean "newest"?'),
+    ({"switch_tab": "3"}, 'switch_tab must be "newest", "opener" or a tab '
+     'id such as "t3"'),
+    ({"switch_tab": ""}, "switch_tab must be a non-empty string"),
+    ({"switch_tab": "opener", "navigation_start_seconds": 1},
+     'unknown key "navigation_start_seconds" for switch_tab'),
+    ({"settle": None}, "settle must be true or an options object"),
+    ({"settle": "yes"}, "settle must be true, false or an object with any "
+     "of: max_scrolls, idle_ms, max_wait_per_scroll_seconds, "
+     'image_wait_seconds, selector; got the string "yes"'),
     ({"settle": {"scrolls": 3}}, "unknown settle option 'scrolls'"),
     ({"webmcp_call": "search", "arguments": [1]},
      "arguments must be a JSON object"),
@@ -225,12 +237,26 @@ def test_every_step_kind_is_accepted():
     ]})
 
 
-def test_a_loop_item_cannot_be_the_result():
-    assert _problems({"steps": [
+def test_a_loop_item_may_be_the_result():
+    """D53: after its loop, the item name is the list of its items."""
+    _ok({"steps": [
         {"for_each": [1], "as": "n", "steps": [{"sleep": 0}]}],
-        "result": "n"}) == [
-        'result: result "n" names a loop\'s item, which is set only inside '
-        'its loop']
+        "result": "n"})
+
+
+def test_a_loop_item_read_after_its_loop_is_allowed_before_is_refused():
+    """D53: ${c} and a for_each source may name the item after its loop;
+    read before the loop runs, it is refused."""
+    _ok({"steps": [
+        {"for_each": ["a", "b"], "as": "c", "steps": [{"sleep": 0}]},
+        {"goto": "https://a/${c[0]}"},
+        {"for_each": "c", "as": "again", "steps": [{"sleep": 0}]}],
+        "result": "again"})
+    assert _problems({"steps": [
+        {"goto": "https://a/${c[0]}"},
+        {"for_each": ["a"], "as": "c", "steps": [{"sleep": 0}]}]}) == [
+        "steps[0]: goto: ${c[0]}: c is the item of a loop that has not run "
+        'yet here; move this step after the for_each with as "c"']
 
 
 def test_the_runner_imports_nothing_from_ayder():
@@ -326,7 +352,7 @@ def test_names_read_must_be_set_by_some_step_or_an_enclosing_loop():
             {"for_each": "c.links", "as": "link", "steps": [
                 {"click": "a[href='${link}']"}]},
             {"webmcp_call": "search", "arguments": {"q": ["${querry}"]}}]},
-        {"goto": "${c.url}"},
+        {"goto": "${c.url}"},       # after its loop: the item list (D53)
         {"screenshot": "shots/${shot}.png"},
         {"settle": {"selector": "#${panel}"}},
         {"for_each": ["${plan.first}", {"u": "${nope}"}], "as": "x",
@@ -337,8 +363,6 @@ def test_names_read_must_be_set_by_some_step_or_an_enclosing_loop():
         'any step or loop',
         "steps[1].steps[2]: arguments: ${querry}: querry is not the as name "
         "of any step or loop",
-        "steps[2]: goto: ${c.url}: c is the item of a loop that does not "
-        "contain this step",
         "steps[3]: screenshot: ${shot}: shot is not the as name of any step "
         "or loop",
         "steps[4]: settle.selector: ${panel}: panel is not the as name of any "

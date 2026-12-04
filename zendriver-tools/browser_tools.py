@@ -145,7 +145,8 @@ def _forget_lost_browser(exc=None):
             return
         await asyncio.get_running_loop().run_in_executor(
             None, zb.close_worker, b, handle, state.profile_dir,
-            state.profile_kind == "throwaway", ctx.deadline)
+            state.profile_kind == "throwaway", ctx.deadline,
+            state.leftovers)
 
     try:
         state.run_call(work, timeout_s=10, limit=None)
@@ -736,6 +737,10 @@ def _run_notes(runner, started):
     notes = []
     if started:
         notes.append(STARTED_NOTICE)
+    if runner.ended_in is not None:
+        # The agent's next call acts there (D52, advice-4 B).
+        notes.append(f"[The run ended in tab {runner.ended_in}; it started "
+                     f"in {runner.start_id}.]")
     if runner.errors:
         n = runner.iterations
         notes.append(f"{len(runner.errors)} of {n} iteration"

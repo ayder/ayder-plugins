@@ -18,7 +18,14 @@ import threading
 import time
 from collections import deque
 
+import zendriver_tools_leftovers as zleft
+
 browser = None          # the zendriver Browser, once started
+# The Chrome's singleton folder to remove after it exits (D55): a
+# zendriver_tools_leftovers.Leftovers, or None.
+leftovers = None
+# Its browser websocket, for a clean close without the event loop (D55).
+cdp_url = None
 handle = None           # recorded Popen handle of the Chrome child we launched
 profile_dir = None      # active profile directory (Path)
 profile_kind = None     # "throwaway" | "persistent:<name>"
@@ -47,6 +54,11 @@ class DeadlineExpired(Exception):
         super().__init__(detail)
         self.detail = detail
         self.limit = None
+
+
+class NotOpen(Exception):
+    """make_current was given a tab that is not open (phase 5 review M1):
+    a guard, so the current tab always exists."""
 
 
 class TabClosed(Exception):
@@ -149,6 +161,9 @@ class TabState:
 console_max_entries = CONSOLE_MAX_ENTRIES
 
 tabs = {}               # tab id ("t1", …) -> TabState, in opening order
+# Tabs that closed: id -> the target id of the tab that opened it, or None
+# (browser_run's switch_tab "newest" tells a popup that came and went).
+closed = {}
 current_id = None       # the id of the tab every tool acts on
 _next_tab = 1           # ids are never reused within a browser's lifetime
 
@@ -195,8 +210,12 @@ def acting():
 
 def make_current(ts):
     """Make ts the current tab on purpose (a new tab, switch_to, a close):
-    the running call acts on it from here on."""
+    the running call acts on it from here on. A tab that is not open is
+    refused, so the current tab always exists (phase 5 review M1)."""
     global current_id
+    if tabs.get(ts.id) is not ts:
+        raise NotOpen(f"tab {ts.id} is not open; the open tabs are "
+                      f"{', '.join(tabs) or 'none'}")
     current_id = ts.id
     if current_call is not None and current_call.pins:
         current_call.ts = ts
@@ -220,6 +239,7 @@ def remove_tab(ts, by_itself=False):
     closed tab was not current or none remain."""
     global current_id
     tabs.pop(ts.id, None)
+    closed[ts.id] = ts.opener
     if current_id != ts.id:
         return None
     opener = next((t for t in tabs.values() if ts.opener is not None
@@ -244,6 +264,7 @@ def _forget_tabs():
     global current_id, _next_tab, console_max_entries, tab_notice
     tab_notice = None
     tabs.clear()
+    closed.clear()
     current_id = None
     _next_tab = 1
     console_max_entries = CONSOLE_MAX_ENTRIES
@@ -292,9 +313,11 @@ def clear_browser():
     the normal close and by the clean-up of a launch that failed."""
     global browser, handle, profile_dir, profile_kind, headless_setting
     global console_auto, webmcp_setting, device_setting
-    global webmcp_response_event
+    global webmcp_response_event, leftovers, cdp_url
     browser = None
     handle = None
+    leftovers = None
+    cdp_url = None
     profile_dir = None
     profile_kind = None
     headless_setting = None
@@ -320,6 +343,8 @@ class CallCtx:
         self.launch_began = False
         self.browser = None
         self.handle = None
+        # Its Chrome's singleton folder (D55), once started.
+        self.leftovers = None
         self.profile_dir = None
         self.throwaway = False
         # What the call is waiting for, named in its deadline message.
@@ -338,6 +363,10 @@ class CallCtx:
         # is browser_run's (step, path) running then, else None.
         self.sent = None
         self.step = None
+        # The running step does not hold its tab (a switch_tab to "opener"
+        # or an id, D52): a tab closing then hands the call over to the tab
+        # that became current instead of failing it.
+        self.loose = False
 
     async def tab_closed_after(self, exc):
         """After the work failed with `exc`: True when the call's tab
@@ -519,13 +548,14 @@ def _finish_cleanup(exec_fut):
 
 
 def _exit_handler():
-    """Normal interpreter exit: end the recorded Chrome child and delete an
-    owned throwaway dir. Uses neither stop() nor the event loop (D12).
+    """Normal interpreter exit: end the recorded Chrome child with a clean
+    close (Browser.close over a plain websocket, then terminate; D55),
+    delete an owned throwaway dir and Chrome's singleton folder. Uses
+    neither stop() nor the event loop (D12).
     Single cleanup owner: if another owner holds cleanup_mutex, take no
     action (executor workers are joined before ordinary atexit handlers,
     so this is unreachable in practice)."""
     import shutil
-    import subprocess
 
     h = handle
     if h is None and browser is not None:
@@ -534,24 +564,28 @@ def _exit_handler():
         return
     if not cleanup_mutex.acquire(timeout=2):
         return
+    lo = leftovers
     try:
         try:
-            if h.poll() is None:
-                h.terminate()
-                try:
-                    h.wait(timeout=5)
-                except subprocess.TimeoutExpired:
-                    h.kill()
-                    try:
-                        h.wait(timeout=2)
-                    except subprocess.TimeoutExpired:
-                        pass
+            if lo is not None and h.poll() is None:
+                lo.read()       # if not known yet, while it runs
+        except Exception:
+            pass
+        try:
+            # A clean close over a plain websocket, then terminate (D55).
+            zleft.end_chrome(h, cdp_url)
         except Exception:
             pass
         try:
             if h.poll() is not None and profile_kind == "throwaway" \
                     and profile_dir is not None:
                 shutil.rmtree(profile_dir, ignore_errors=True)
+        except Exception:
+            pass
+        try:
+            # Chrome's singleton folder (D55).
+            if lo is not None and h.poll() is not None:
+                lo.remove()
         except Exception:
             pass
     finally:
@@ -587,6 +621,9 @@ def reset_for_test():
     _lock = None
     browser = None
     handle = None
+    global leftovers, cdp_url
+    leftovers = None
+    cdp_url = None
     profile_dir = None
     profile_kind = None
     headless_setting = None

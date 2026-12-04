@@ -689,16 +689,49 @@ async def sync_tabs():
     pages = {i.target_id: i for i in infos if i.type_ == "page"}
     for ts in list(state.tabs.values()):
         if ts.tab.target_id not in pages:
-            now = state.remove_tab(ts, by_itself=True)
-            if now is not None:
-                # The current tab closed by itself; this listing call shows
-                # it, and acts on the new current tab (D50).
-                state.tab_notice = _changed_notice(ts.id, now.id)
-                state.make_current(now)
-                await activate(now)
-    for info in pages.values():
-        await adopt(info)
+            await _gone(ts)
+    for info in list(pages.values()):
+        try:
+            await adopt(info)
+        except Exception as e:
+            # A listing never fails because a tab went away during it
+            # (plan 5.10): a target that is gone is skipped, as a tab that
+            # closed by itself.
+            if not await _target_gone(info.target_id, e):
+                raise
+            pages.pop(info.target_id, None)
+            ts = next((t for t in state.tabs.values()
+                       if t.tab.target_id == info.target_id), None)
+            if ts is not None:
+                await _gone(ts)
     return pages
+
+
+async def _gone(ts):
+    """A listed tab whose target is gone: removed as one that closed by
+    itself. If it was current, this listing call shows it and acts on the
+    new current tab (D50)."""
+    now = state.remove_tab(ts, by_itself=True)
+    if now is not None:
+        state.tab_notice = _changed_notice(ts.id, now.id)
+        state.make_current(now)
+        await activate(now)
+
+
+async def _target_gone(target_id, exc):
+    """Whether a target whose adoption failed with exc is gone: its session
+    was detached, or Chrome no longer lists it. When Chrome cannot be asked,
+    it is not (the caller's error stands)."""
+    from zendriver import cdp
+    first = exc.args[0] if getattr(exc, "args", None) else None
+    if isinstance(first, str) and first.startswith(
+            "target session was detached"):
+        return True
+    try:
+        infos = await state.browser.connection.send(cdp.target.get_targets())
+    except Exception:
+        return False
+    return all(i.target_id != target_id for i in infos)
 
 
 def _changed_notice(closed, now):
@@ -709,6 +742,9 @@ def _changed_notice(closed, now):
 # is theirs to register, not the page-opened-tab handler's.
 _creating = 0
 _adopting = {}          # target id -> the task registering that tab
+# Targets this plugin closed (close_tab): Chrome can still list one for a
+# moment after Target.closeTarget, and it is not a new tab (plan 5.10).
+_closed = set()
 
 
 def _known(target_id):
@@ -736,7 +772,7 @@ async def adopt(info):
     for even when the tab is known: a call that lists or switches tabs then
     sees them set up (advice-5, plan 5.9). The call's deadline bounds the
     wait."""
-    if state.browser is None:
+    if state.browser is None or info.target_id in _closed:
         return
     task = _adopting.get(info.target_id)
     if task is None:
@@ -814,6 +850,7 @@ async def _on_target_destroyed(event):
     it, including the choice of a new current tab and stopping the browser
     after the last one (spec §8.1, U4). The plugin's own closes have
     removed their tab already."""
+    _closed.discard(event.target_id)   # its close is over (plan 5.10)
     if _stopping or state.browser is None:
         return
     ts = next((t for t in state.tabs.values()
@@ -860,6 +897,7 @@ async def close_tab(ts, deadline):
     if list(state.tabs) == [ts.id]:
         await stop_browser(deadline)
         return None
+    _closed.add(ts.tab.target_id)
     await state.browser.connection.send(
         cdp.target.close_target(ts.tab.target_id))
     now = state.remove_tab(ts)

@@ -30,6 +30,12 @@ def _tab_line(r):
     return _ok(r).split("\n")[1]
 
 
+def _ids():
+    """The open tabs' ids as browser_tabs lists them, the current one with
+    its "* "."""
+    return [row.split(" | ")[0] for row in _rows(bt.browser_tabs())]
+
+
 def _front():
     """The ids of the tabs Chrome has in front (spec §8.1, U4).
 
@@ -77,7 +83,7 @@ def test_new_tab_opens_t2_and_makes_it_current(fixture_server, console):
     assert _tab_line(bt.browser_navigate(url=f"{base}/nav.html")).startswith(
         f"t2 | {base}/nav.html | ")
     assert _tab_line(bt.browser_click(selector="a")).startswith("t2 | ")
-    assert list(state.tabs) == ["t1", "t2"]
+    assert _ids() == ["t1", "* t2"]
     # The current tab is in front.
     assert _front() == ["t2"]
     r = bt.browser_open(url=f"{base}/page.html", new_tab=True)
@@ -87,7 +93,7 @@ def test_new_tab_opens_t2_and_makes_it_current(fixture_server, console):
 def test_new_tab_with_no_browser_starts_on_t1(fixture_server):
     r = bt.browser_open(url=fixture_server + "/page.html", new_tab=True)
     assert _tab_line(r).startswith(f"t1 | {fixture_server}/page.html | ")
-    assert list(state.tabs) == ["t1"]
+    assert _ids() == ["* t1"]
 
 
 def test_a_new_tab_is_set_up_before_its_first_navigation(fixture_server):
@@ -114,9 +120,10 @@ def test_tabs_have_separate_consoles_and_webmcp_lists(fixture_server):
     console = _ok(bt.browser_console(clear=False))
     assert "marker-t2" in console and "only-in-t1" not in console
     assert '"instant"' not in _ok(bt.browser_webmcp_list())
-    t1 = state.tabs["t1"]
-    assert any("only-in-t1" in text for _, text, _ in t1.console_buffer)
-    assert any(name == "instant" for _, name in t1.webmcp_tools)
+    _ok(bt.browser_tabs(switch_to="t1"))
+    console = _ok(bt.browser_console(clear=False))
+    assert "only-in-t1" in console and "marker-t2" not in console
+    assert '"instant"' in _ok(bt.browser_webmcp_list())
 
 
 def test_new_tab_options_must_match_the_running_browser(fixture_server):
@@ -126,7 +133,7 @@ def test_new_tab_options_must_match_the_running_browser(fixture_server):
     assert isinstance(r, ToolError)
     assert str(r) == ("a different device setting is in use; call "
                       "browser_close first")
-    assert list(state.tabs) == ["t1"]
+    assert _ids() == ["* t1"]
 
 
 def test_new_tab_must_be_a_boolean(fixture_server):
@@ -174,7 +181,7 @@ def test_an_unknown_id_is_refused(fixture_server):
     r = bt.browser_tabs(switch_to="t9")
     assert isinstance(r, ToolError) and r.category == "validation"
     assert str(r) == "no open tab has the id 't9'; the open tabs are t1"
-    assert state.current_tab_id() == "t1"
+    assert _ids() == ["* t1"]
 
 
 def test_browser_tabs_needs_a_browser():
@@ -243,7 +250,7 @@ def test_closing_an_unknown_tab_is_refused(fixture_server):
     r = bt.browser_close(tab="t5")
     assert isinstance(r, ToolError) and r.category == "validation"
     assert str(r) == "no open tab has the id 't5'; the open tabs are t1"
-    assert state.browser is not None
+    assert _ids() == ["* t1"]
 
 
 # -- tabs the page opens (plan 4.3) --------------------------------------------

@@ -50,7 +50,9 @@ def _check_saved(r, url, path, payload):
     assert head == untrusted_line(url)
     assert saved == _saved_line(path, payload)
     if len(payload) > 500:
-        assert preview == payload[:500] + "…"
+        assert preview == (
+            f"[Preview: the first 500 of {len(payload)} characters "
+            f"(preview_chars).]\n" + payload[:500])
     else:
         assert preview == payload
     assert path.read_text(encoding="utf-8") == payload
@@ -263,7 +265,7 @@ def test_eval_spill_keeps_the_whole_result(fixture_server, pctx):
     assert len(full) == 70000 and full == '"' + "x" * 69998 + '"'
     from zendriver_tools_format import format_eval
     assert str(r) == format_eval(url, full, 20000, spill=spill)
-    assert f"The full result is in {spill}." in str(r)
+    assert f"The full result is in {spill}; raise max_chars" in str(r)
 
 
 def test_read_spill(fixture_server, pctx):
@@ -275,8 +277,9 @@ def test_read_spill(fixture_server, pctx):
     assert spill.name.endswith("-browser_read.txt")
     assert spill.read_text() == "y" * 30000
     assert str(r).split("\n")[-1] == (
-        f"[Truncated: page text cut to 1000 of 30000 characters. "
-        f"The full text is in {spill}.]")
+        f"[Truncated: the page text is 30000 characters; showing the first "
+        f"1000 (max_chars). The full text is in {spill}; raise max_chars, or "
+        f"use save_to to write it to a file.]")
 
 
 def test_webmcp_spills(fixture_server, pctx):
@@ -289,13 +292,13 @@ def test_webmcp_spills(fixture_server, pctx):
     [spill] = _spills(pctx)
     assert spill.name.endswith("-browser_webmcp_call.json")
     assert spill.read_text() == inline
-    assert f"The full result is in {spill}." in str(r)
+    assert f"The full result is in {spill}; raise max_chars" in str(r)
     full_list = _payload(bt.browser_webmcp_list())
     r = bt.browser_webmcp_list(max_chars=50, project_ctx=pctx)
     [list_spill] = [p for p in _spills(pctx) if p != spill]
     assert list_spill.name.endswith("-browser_webmcp_list.json")
     assert list_spill.read_text() == full_list
-    assert f"The full result is in {list_spill}." in str(r)
+    assert f"The full result is in {list_spill}; raise max_chars" in str(r)
 
 
 def test_no_spill_under_max_chars(fixture_server, pctx):
@@ -329,8 +332,9 @@ def test_spill_that_cannot_be_written(fixture_server, pctx):
     lines = str(r).split("\n")
     assert lines[0] == untrusted_line(url)
     assert lines[1] == (
-        "[Truncated: the JSON result is 502 characters; showing the first 10. "
-        "The full result could not be saved: Permission denied.]")
+        "[Truncated: the JSON result is 502 characters; showing the first 10 "
+        "(max_chars). The full result could not be saved: Permission "
+        "denied; raise max_chars, or use save_to to write it to a file.]")
     assert lines[2] == '"' + "x" * 9
     assert _spills(pctx) == []
 
@@ -363,9 +367,13 @@ def test_preview_chars_sets_the_preview(fixture_server, pctx, n):
     r = bt.browser_eval(script="'y'.repeat(2000)", save_to=f"p{n}.json",
                         preview_chars=n, project_ctx=pctx)
     assert isinstance(r, ToolSuccess), r
-    preview = str(r).split("\n", 2)[2]
-    assert preview.startswith(payload[:n])
-    assert payload[:n + 1] not in preview or n >= len(payload)
+    lines = str(r).split("\n")
+    if n < len(payload):
+        assert lines[2] == (f"[Preview: the first {n} of {len(payload)} "
+                            "characters (preview_chars).]")
+        assert lines[3:] == ([payload[:n]] if n else [])
+    else:
+        assert lines[2:] == [payload]
 
 
 @pytest.mark.parametrize("bad", [-1, 1.5, True, "5"])

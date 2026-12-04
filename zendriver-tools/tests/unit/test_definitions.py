@@ -91,7 +91,9 @@ def test_ranges_in_schemas():
                  "browser_click",
                  "browser_type", "browser_press", "browser_eval"):
         t = defs[name].parameters["properties"]["timeout_seconds"]
-        assert t["minimum"] == 1 and t["maximum"] == 120
+        assert t["minimum"] == 1 and "maximum" not in t   # spec §2.1
+        assert t["default"] == 30
+        assert "default 30, no upper limit" in t["description"]
     for name in ("browser_read", "browser_eval"):
         m = defs[name].parameters["properties"]["max_chars"]
         assert m["minimum"] == 1 and m["maximum"] == 100000
@@ -133,3 +135,14 @@ def test_lifted_limit_parameters_schema():
         n = defs[name].parameters["properties"]["navigation_start_seconds"]
         assert n["type"] == "number" and n["minimum"] == 0, name
         assert n["default"] == 0.3 and "maximum" not in n, name
+
+
+def test_navigation_start_description_says_when_to_raise_it():
+    """Spec §2.1: a navigation that starts too late cannot be detected."""
+    defs = {td.name: td for td in bd.TOOL_DEFINITIONS}
+    for name in ("browser_click", "browser_press", "browser_type",
+                 "browser_webmcp_call"):
+        d = defs[name].parameters["properties"]["navigation_start_seconds"]
+        text = d["description"]
+        assert "page changes after the tool returned" in text, name
+        assert "raise navigation_start_seconds" in text, name

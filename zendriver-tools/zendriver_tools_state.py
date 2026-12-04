@@ -42,7 +42,39 @@ cleanup_worker = None    # test override for the worker run_call is given
 
 
 class DeadlineExpired(Exception):
-    pass
+    """A call's deadline passed. `detail` says what had not happened yet;
+    run_call sets `limit` to (parameter, value), the parameter being None
+    for a fixed deadline, so the message can name it (spec §2.1)."""
+
+    def __init__(self, detail="the call did not finish"):
+        super().__init__(detail)
+        self.detail = detail
+        self.limit = None
+
+
+current_call = None     # the CallCtx holding the lock, if any
+
+
+def waiting(detail):
+    """Record what the current call waits for (None once it is done), so
+    its deadline message names it whichever timer fires first. Returns
+    `detail`."""
+    if current_call is not None:
+        current_call.waiting = detail
+    return detail
+
+
+def deadline_message(exc):
+    """`browser call exceeded its deadline (timeout_seconds=30): <detail>.
+    Raise timeout_seconds to wait longer.` (spec §2.1)."""
+    name, value = exc.limit or (None, None)
+    if name is not None:
+        return (f"browser call exceeded its deadline ({name}={value}): "
+                f"{exc.detail}. Raise {name} to wait longer.")
+    if value is not None:
+        return (f"browser call exceeded its fixed deadline of {value} s: "
+                f"{exc.detail}.")
+    return f"browser call exceeded its deadline: {exc.detail}."
 
 
 def current_tab_id():
@@ -85,6 +117,8 @@ class CallCtx:
         self.handle = None
         self.profile_dir = None
         self.throwaway = False
+        # What the call is waiting for, named in its deadline message.
+        self.waiting = None
 
 
 def ensure_loop():
@@ -104,7 +138,20 @@ def ensure_loop():
     return loop
 
 
-def run_call(work, *, timeout_s, startup=False, cleanup=None):
+def run_call(work, *, timeout_s, startup=False, cleanup=None,
+             limit="timeout_seconds"):
+    """run_call, with a DeadlineExpired labelled by the parameter that set
+    timeout_s (`limit`; None for a fixed deadline)."""
+    try:
+        return _run_call(work, timeout_s=timeout_s, startup=startup,
+                         cleanup=cleanup)
+    except DeadlineExpired as exc:
+        if exc.limit is None:
+            exc.limit = (limit, timeout_s)
+        raise
+
+
+def _run_call(work, *, timeout_s, startup=False, cleanup=None):
     """Run one tool's driver work on the private loop under the lock.
     The deadline is absolute from tool entry; the extra 10 s grace applies
     only to a call that actually began a launch. `cleanup(ctx, end)` reaps a
@@ -114,7 +161,7 @@ def run_call(work, *, timeout_s, startup=False, cleanup=None):
     taken the plugin folder off sys.path."""
     deadline = time.monotonic() + timeout_s
     if time.monotonic() >= deadline:
-        raise DeadlineExpired("deadline expired before dispatch")
+        raise DeadlineExpired("the call could not start")
     ctx = CallCtx(deadline)
     lp = ensure_loop()
     fut = asyncio.run_coroutine_threadsafe(
@@ -133,22 +180,26 @@ def run_call(work, *, timeout_s, startup=False, cleanup=None):
                 raise exc
         # Never cancel fut: the loop-side guards invalidate late work, and
         # state-owned cleanup must finish regardless of this caller.
-        raise DeadlineExpired("call exceeded its deadline")
+        raise DeadlineExpired(ctx.waiting or "the call did not finish")
 
 
 async def _guarded(work, ctx, cleanup_end, startup, cleanup):
     remaining = ctx.deadline - time.monotonic()
     if remaining <= 0:
-        raise DeadlineExpired("expired before dispatch")
+        raise DeadlineExpired("the call could not start")
+    ctx.waiting = "another browser call was still running"
     try:
         await asyncio.wait_for(_lock.acquire(), remaining)
     except asyncio.TimeoutError:
-        raise DeadlineExpired("still waiting for the lock at the deadline")
+        raise DeadlineExpired(ctx.waiting)
+    ctx.waiting = None
+    global current_call
+    current_call = ctx
     ownership_transferred = False
     try:
         remaining = ctx.deadline - time.monotonic()
         if remaining <= 0:
-            raise DeadlineExpired("expired while queued")
+            raise DeadlineExpired("another browser call was still running")
         try:
             return await asyncio.wait_for(work(ctx), remaining)
         except BaseException:
@@ -171,6 +222,8 @@ async def _guarded(work, ctx, cleanup_end, startup, cleanup):
                         pass  # the worker records its own outcome
             raise
     finally:
+        if current_call is ctx:
+            current_call = None
         if not ownership_transferred:
             _lock.release()
 

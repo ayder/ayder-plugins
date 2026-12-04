@@ -26,7 +26,8 @@ def test_webmcp_params_and_ranges():
     assert set(lp) == {"max_chars", "timeout_seconds", "save_to",
                        "overwrite", "preview_chars"}
     assert lp["max_chars"]["minimum"] == 1 and lp["max_chars"]["maximum"] == 100000
-    assert lp["timeout_seconds"]["minimum"] == 1 and lp["timeout_seconds"]["maximum"] == 120
+    assert lp["timeout_seconds"]["minimum"] == 1
+    assert "maximum" not in lp["timeout_seconds"]
     cp = d["browser_webmcp_call"].parameters["properties"]
     assert set(cp) == {"name", "arguments", "frame_id", "max_chars",
                        "timeout_seconds", "save_to", "save_in_project",

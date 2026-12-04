@@ -128,6 +128,7 @@ async def navigate_and_wait(tab, url, deadline):
     tab.add_handler(cdp.page.LifecycleEvent, on_event)
     tab.add_handler(cdp.page.NavigatedWithinDocument, on_event)
     try:
+        state.waiting("page did not load")
         frame_id, loader_id, error_text, _is_download = await tab.send(
             cdp.page.navigate(url))
         if error_text:
@@ -153,7 +154,8 @@ async def navigate_and_wait(tab, url, deadline):
                 continue  # an event arrived while clearing
             remaining = deadline - time.monotonic()
             if remaining <= 0:
-                raise state.DeadlineExpired("page did not load before the deadline")
+                raise state.DeadlineExpired("page did not load")
+            state.waiting("page did not load")
             try:
                 # A same-document navigation also re-checks the URL.
                 await asyncio.wait_for(
@@ -162,7 +164,7 @@ async def navigate_and_wait(tab, url, deadline):
             except asyncio.TimeoutError:
                 if not same_document or time.monotonic() >= deadline:
                     raise state.DeadlineExpired(
-                        "page did not load before the deadline")
+                        "page did not load")
     finally:
         tab.remove_handlers(cdp.page.LifecycleEvent, on_event)
         tab.remove_handlers(cdp.page.NavigatedWithinDocument, on_event)
@@ -245,7 +247,9 @@ async def wait_after_action(tab, deadline, action,
             limit = deadline if started else start_by
             if now >= deadline:
                 raise state.DeadlineExpired(
-                    "the page the action opened did not load before the deadline")
+                    "the page the action opened did not load")
+            if started:
+                state.waiting("the page the action opened did not load")
             try:
                 await asyncio.wait_for(signaled.wait(), limit - now)
             except asyncio.TimeoutError:
@@ -332,17 +336,18 @@ async def wait_webmcp_response(invocation_id, deadline, name):
     first so a fast tool's response is never lost to the race between the
     invokeTool response and the event (P-4, AC-W7b). No fixed sleep."""
     import asyncio
+    state.waiting(f"WebMCP tool '{name}' did not answer")
     while True:
         if invocation_id in state.webmcp_responses:
             return state.webmcp_responses.pop(invocation_id)
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             raise state.DeadlineExpired(
-                f"WebMCP tool '{name}' did not respond before the deadline")
+                f"WebMCP tool '{name}' did not answer")
         ev = state.webmcp_response_event
         if ev is None:
             raise state.DeadlineExpired(
-                f"WebMCP tool '{name}' did not respond before the deadline")
+                f"WebMCP tool '{name}' did not answer")
         ev.clear()
         if invocation_id in state.webmcp_responses:
             continue
@@ -350,7 +355,7 @@ async def wait_webmcp_response(invocation_id, deadline, name):
             await asyncio.wait_for(ev.wait(), remaining)
         except asyncio.TimeoutError:
             raise state.DeadlineExpired(
-                f"WebMCP tool '{name}' did not respond before the deadline")
+                f"WebMCP tool '{name}' did not answer")
 
 
 def close_worker(b, handle, directory, throwaway, end):
@@ -553,6 +558,7 @@ async def _launch(ctx, url, profile, headless, console, webmcp, device):
         state.console_auto = True
     state.console_buffer.clear()
     tab = None
+    state.waiting("no tab appeared")
     while tab is None:
         tab = b.main_tab
         if tab is None:

@@ -100,7 +100,7 @@ def _map_error(exc):
                         profiles.ProfileError)):
         return ToolError(str(exc), "validation")
     if isinstance(exc, state.DeadlineExpired):
-        return ToolError(f"browser call exceeded its deadline: {exc}", "execution")
+        return ToolError(state.deadline_message(exc), "execution")
     if isinstance(exc, (chrome.ChromeError, zb.NavigationError,
                         zb.StillShuttingDown, zb.ConfigMismatch)):
         return ToolError(str(exc), "execution")
@@ -200,14 +200,16 @@ def browser_read(selector=None, max_chars=20000, timeout_seconds=30,
             # Retry only while the element is MISSING; an existing element
             # returns its text at once, even when empty (spec: lookups double
             # as waits for an element to appear).
+            state.waiting(f"selector {selector!r} not found")
             while True:
                 text = await state.tab.evaluate(expr)
                 if text is not None:
+                    state.waiting(None)
                     break
                 remaining = ctx.deadline - time.monotonic()
                 if remaining <= 0:
                     raise state.DeadlineExpired(
-                        f"selector {selector!r} not found before the deadline")
+                        f"selector {selector!r} not found")
                 await asyncio.sleep(min(0.1, remaining))
         return text, url
 
@@ -240,11 +242,13 @@ def browser_click(selector=None, timeout_seconds=30,
                 " el.scrollIntoView({block: 'center'}); el.click(); return true; } }"
                 " return false; })()")
         async def click():
+            state.waiting(f"selector {selector!r} not visible")
             while True:
                 if ctx.deadline - time.monotonic() <= 0:
                     raise state.DeadlineExpired(
-                        f"selector {selector!r} not clickable before the deadline")
+                        f"selector {selector!r} not visible")
                 if await state.tab.evaluate(expr):
+                    state.waiting(None)
                     return
                 await asyncio.sleep(0.1)
 
@@ -322,13 +326,17 @@ def browser_type(selector=None, value=None, timeout_seconds=30, submit=False,
 
     async def work(ctx):
         import asyncio
+        state.waiting(f"selector {selector!r} not ready: {last_reason[0]}")
         while True:
             if ctx.deadline - time.monotonic() <= 0:
-                raise state.DeadlineExpired("not ready before the deadline")
+                raise state.DeadlineExpired(
+                    f"selector {selector!r} not ready: {last_reason[0]}")
             reason = await state.tab.evaluate(ready)
             if reason is None:
+                state.waiting(None)
                 break
             last_reason[0] = reason
+            state.waiting(f"selector {selector!r} not ready: {reason}")
             await asyncio.sleep(
                 min(0.1, max(0.0, ctx.deadline - time.monotonic())))
         for kind in ("keyDown", "keyUp"):
@@ -364,10 +372,6 @@ def browser_type(selector=None, value=None, timeout_seconds=30, submit=False,
     page = [None]
     try:
         outcome, length = state.run_call(work, timeout_s=timeout_seconds)
-    except state.DeadlineExpired:
-        return ToolError(
-            f"browser call exceeded its deadline: selector {selector!r} "
-            f"not ready before the deadline: {last_reason[0]}", "execution")
     except Exception as e:
         return _map_error(e)
     if outcome == "focus_lost":
@@ -423,12 +427,14 @@ def browser_press(key=None, selector=None, modifiers=None, commands=None,
         import asyncio
         from zendriver import cdp
         if focus is not None:
+            state.waiting(f"selector {selector!r} not visible")
             while True:
                 if ctx.deadline - time.monotonic() <= 0:
                     raise state.DeadlineExpired(
-                        f"selector {selector!r} not visible before the deadline")
+                        f"selector {selector!r} not visible")
                 outcome = await state.tab.evaluate(focus)
                 if outcome == "focused":
+                    state.waiting(None)
                     break
                 if outcome == "not focusable":
                     raise zb.NavigationError(
@@ -471,7 +477,7 @@ def browser_eval(script=None, max_chars=20000, timeout_seconds=30,
 
     try:
         json_text, notice = state.run_call(work, timeout_s=timeout_seconds)
-        url = state.run_call(_current_url, timeout_s=10)
+        url = state.run_call(_current_url, timeout_s=10, limit=None)
     except zeval.EvalFailed as e:
         return ToolError(f"eval failed: {e}", "execution")
     except ProtocolException as e:
@@ -521,7 +527,8 @@ def browser_console(clear=True, capture=None):
         return entries, url, state.console_capture
 
     try:
-        entries, url, capture_state = state.run_call(work, timeout_s=30)
+        entries, url, capture_state = state.run_call(work, timeout_s=30,
+                                                     limit=None)
     except Exception as e:
         return _map_error(e)
     lines = [f"[{level}] {text}" for level, text in entries]
@@ -549,7 +556,7 @@ def browser_close():
         return True
 
     try:
-        state.run_call(work, timeout_s=30)
+        state.run_call(work, timeout_s=30, limit=None)
     except Exception as e:
         return _map_error(e)
     return ToolSuccess("browser closed")
@@ -738,9 +745,6 @@ def browser_webmcp_call(name, arguments=None, frame_id=None, max_chars=20000,
 
     try:
         res = state.run_call(work, timeout_s=timeout_seconds)
-    except state.DeadlineExpired:
-        return ToolError(f"WebMCP tool '{name}' exceeded its deadline.",
-                         "execution")
     except Exception as e:
         return _map_error(e)
     if res[0] == "unavailable":

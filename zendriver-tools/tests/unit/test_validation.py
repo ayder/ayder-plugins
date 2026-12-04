@@ -27,7 +27,7 @@ def test_bad_profile_names(name):
     assert isinstance(r, ToolError)
 
 
-@pytest.mark.parametrize("t", [0, -1, 121, 1000])
+@pytest.mark.parametrize("t", [0, -1, 0.5, True, "30"])
 def test_timeout_range(t):
     assert isinstance(bt.browser_open(url="about:blank", timeout_seconds=t), ToolError)
     assert isinstance(bt.browser_read(timeout_seconds=t), ToolError)
@@ -65,3 +65,10 @@ def test_validation_precedes_open_first():
     # invalid args must give the validation error, not the open-first error
     r = bt.browser_click()
     assert isinstance(r, ToolError) and "browser_open" not in str(r)
+
+
+@pytest.mark.parametrize("t", [1, 30, 121, 300, 10 ** 6])
+def test_timeout_has_no_upper_limit(t):
+    """Spec §2.1: any integer of 1 or more; 1.1.x capped it at 120."""
+    import zendriver_tools_validation as v
+    v.check_timeout(t)

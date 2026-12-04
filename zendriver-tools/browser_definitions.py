@@ -10,9 +10,9 @@ from ayder_cli.tools.definition import ToolDefinition
 
 _TIMEOUT = {
     "type": "integer",
-    "description": "Deadline for the whole call in seconds (1-120, default 30).",
+    "description": "Deadline for the whole call in seconds (default 30, no "
+                   "upper limit).",
     "minimum": 1,
-    "maximum": 120,
     "default": 30,
 }
 _MAX_CHARS = {
@@ -84,8 +84,8 @@ _NAVIGATION_START = {
                    "one that starts in time is waited for until its page "
                    "loads (default 0.3). A navigation that starts later is "
                    "missed and cannot be detected: if the page changes "
-                   "after the tool returned, call it again with a larger "
-                   "value, such as 1 or 2.",
+                   "after the tool returned, raise navigation_start_seconds "
+                   "(for example to 1 or 2) next time.",
     "minimum": 0,
     "default": 0.3,
 }

@@ -26,8 +26,11 @@ def check_profile(name):
 
 
 def check_timeout(t):
-    if not isinstance(t, int) or isinstance(t, bool) or not 1 <= t <= 120:
-        raise ValidationError("timeout_seconds must be an integer from 1 to 120")
+    """Any integer of 1 or more; no upper limit (spec §2.1)."""
+    if not isinstance(t, int) or isinstance(t, bool) or t < 1:
+        raise ValidationError(
+            "timeout_seconds must be an integer of 1 or more (default 30, "
+            "no upper limit)")
 
 
 def check_max_chars(m):

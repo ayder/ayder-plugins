@@ -85,3 +85,63 @@ def test_commands_pass_through_unchecked():
     assert zk.check_commands([]) == []
     assert zk.check_commands(["selectAll", "noSuchCommand"]) == [
         "selectAll", "noSuchCommand"]
+
+
+# Review M4: the names the review's probe refused, all DOM key or code names.
+REVIEW_NAMES = (
+    "Clear Help Select Cancel Execute Print Power Eject Abort Convert "
+    "NonConvert Open NumpadEqual Props Accept ModeChange Attn CrSel ExSel "
+    "EraseEof Play ZoomOut SoftLeft SoftRight Camera Call EndCall VolumeDown "
+    "VolumeUp ZoomIn Copy Paste Cut Undo Redo Find MediaPlay MediaPause Sleep "
+    "Fn IntlBackslash").split()
+
+# A sample from each group of the W3C UI Events key and code lists.
+W3C_SAMPLE = (
+    "Hyper Super Symbol SymbolLock FnLock Again BrightnessDown BrightnessUp "
+    "LogOff PowerOff Hibernate Standby WakeUp AllCandidates Alphanumeric "
+    "CodeInput Compose Dead FinalMode GroupFirst GroupNext NextCandidate "
+    "Process SingleCandidate HangulMode HanjaMode JunjaMode Eisu Hankaku "
+    "Hiragana HiraganaKatakana KanaMode KanjiMode Katakana Romaji Zenkaku "
+    "ZenkakuHankaku Soft1 Soft4 ChannelDown ChannelUp Close MailForward "
+    "MailReply MailSend MediaClose MediaFastForward MediaRecord MediaRewind "
+    "New Save SpellCheck Key11 Key12 AudioBalanceLeft AudioBassBoostDown "
+    "AudioFaderFront AudioSurroundModeNext AudioTrebleUp MicrophoneToggle "
+    "MicrophoneVolumeMute SpeechCorrectionList SpeechInputToggle "
+    "LaunchCalendar LaunchContacts LaunchMusicPlayer LaunchPhone "
+    "LaunchScreenSaver LaunchSpreadsheet LaunchWebBrowser LaunchWebCam "
+    "LaunchWordProcessor LaunchApplication1 LaunchMediaPlayer AppSwitch "
+    "CameraFocus GoBack GoHome HeadsetHook LastNumberRedial Notification "
+    "MannerMode VoiceDial TV TV3DMode TVInputHDMI1 TVPower TVTimer AVRInput "
+    "AVRPower ColorF0Red ColorF5Brown ClosedCaptionToggle Dimmer DisplaySwap "
+    "DVR Exit FavoriteClear0 FavoriteRecall3 FavoriteStore2 Guide "
+    "GuideNextDay Info InstantReplay Link ListProgram LiveContent Lock "
+    "MediaApps MediaAudioTrack MediaLast MediaSkipBackward MediaStepForward "
+    "MediaTopMenu NavigateIn NavigateOut NextFavoriteChannel NextUserProfile "
+    "OnDemand Pairing PinPDown PinPToggle PlaySpeedDown PlaySpeedReset "
+    "RandomToggle RcLowBattery RecordSpeedNext RfBypass ScanChannelsToggle "
+    "ScreenModeNext Settings SplitScreenToggle STBInput STBPower Subtitle "
+    "Teletext VideoModeNext Wink ZoomToggle Unidentified "
+    # code values
+    "IntlRo IntlYen Lang1 Lang2 Lang3 Lang4 Lang5 NumpadBackspace "
+    "NumpadClear NumpadClearEntry NumpadComma NumpadHash NumpadMemoryAdd "
+    "NumpadMemoryClear NumpadMemoryRecall NumpadMemoryStore "
+    "NumpadMemorySubtract NumpadParenLeft NumpadParenRight NumpadStar "
+    "Resume Suspend Turbo F13 F24").split()
+
+
+@pytest.mark.parametrize("name", REVIEW_NAMES + W3C_SAMPLE)
+def test_every_w3c_key_and_code_name_is_accepted(name):
+    k = zk.resolve_key(name)
+    assert k.key and (k.key == name or k.code == name), (name, k)
+
+
+def test_names_with_a_known_code_and_key():
+    assert (zk.resolve_key("Abort").key, zk.resolve_key("Abort").code) == (
+        "Cancel", "Abort")
+    assert zk.resolve_key("Sleep").key == "Standby"
+    assert zk.resolve_key("Standby").code == "Sleep"
+    eq = zk.resolve_key("NumpadEqual")
+    assert (eq.key, eq.text, eq.location) == ("=", "=", 3)
+    assert zk.resolve_key("Help").key_code == 47
+    assert zk.resolve_key("Clear").key_code == 12
+    assert zk.resolve_key("Copy").text is None      # a named key types nothing

@@ -144,6 +144,122 @@ for _k in _BY_CODE.values():
         _BY_KEY.setdefault(_k.shifted, Key(
             _k.shifted, _k.code, _k.key_code, _k.shifted, 0, _k.shifted))
 
+# The rest of the W3C UI Events lists (review M4): every KeyboardEvent.key
+# value (https://www.w3.org/TR/uievents-key/) and KeyboardEvent.code value
+# (https://www.w3.org/TR/uievents-code/) the layout above does not hold, and
+# the Android names of Puppeteer's layout. A named key types nothing. Its
+# keyCode is the Windows virtual-key code where one is defined, else 0.
+_W3C_KEYS = """
+Unidentified Alt AltGraph CapsLock Control Fn FnLock Hyper Meta NumLock
+ScrollLock Shift Super Symbol SymbolLock Enter Tab ArrowDown ArrowLeft
+ArrowRight ArrowUp End Home PageDown PageUp Backspace Clear Copy CrSel Cut
+Delete EraseEof ExSel Insert Paste Redo Undo Accept Again Attn Cancel
+ContextMenu Escape Execute Find Help Pause Play Props Select ZoomIn ZoomOut
+BrightnessDown BrightnessUp Eject LogOff Power PowerOff PrintScreen Hibernate
+Standby WakeUp AllCandidates Alphanumeric CodeInput Compose Convert Dead
+FinalMode GroupFirst GroupLast GroupNext GroupPrevious ModeChange
+NextCandidate NonConvert PreviousCandidate Process SingleCandidate HangulMode
+HanjaMode JunjaMode Eisu Hankaku Hiragana HiraganaKatakana KanaMode
+KanjiMode Katakana Romaji Zenkaku ZenkakuHankaku Soft1 Soft2 Soft3 Soft4
+ChannelDown ChannelUp Close MailForward MailReply MailSend MediaClose
+MediaFastForward MediaPause MediaPlay MediaPlayPause MediaRecord MediaRewind
+MediaStop MediaTrackNext MediaTrackPrevious New Open Print Save SpellCheck
+Key11 Key12 AudioBalanceLeft AudioBalanceRight AudioBassBoostDown
+AudioBassBoostToggle AudioBassBoostUp AudioFaderFront AudioFaderRear
+AudioSurroundModeNext AudioTrebleDown AudioTrebleUp AudioVolumeDown
+AudioVolumeUp AudioVolumeMute MicrophoneToggle MicrophoneVolumeDown
+MicrophoneVolumeUp MicrophoneVolumeMute SpeechCorrectionList
+SpeechInputToggle LaunchApplication1 LaunchApplication2 LaunchCalendar
+LaunchContacts LaunchMail LaunchMediaPlayer LaunchMusicPlayer LaunchPhone
+LaunchScreenSaver LaunchSpreadsheet LaunchWebBrowser LaunchWebCam
+LaunchWordProcessor BrowserBack BrowserFavorites BrowserForward BrowserHome
+BrowserRefresh BrowserSearch BrowserStop AppSwitch Call Camera CameraFocus
+EndCall GoBack GoHome HeadsetHook LastNumberRedial Notification MannerMode
+VoiceDial TV TV3DMode TVAntennaCable TVAudioDescription
+TVAudioDescriptionMixDown TVAudioDescriptionMixUp TVContentsMenu
+TVDataService TVInput TVInputComponent1 TVInputComponent2 TVInputComposite1
+TVInputComposite2 TVInputHDMI1 TVInputHDMI2 TVInputHDMI3 TVInputHDMI4
+TVInputVGA1 TVMediaContext TVNetwork TVNumberEntry TVPower TVRadioService
+TVSatellite TVSatelliteBS TVSatelliteCS TVSatelliteToggle
+TVTerrestrialAnalog TVTerrestrialDigital TVTimer AVRInput AVRPower
+ColorF0Red ColorF1Green ColorF2Yellow ColorF3Blue ColorF4Grey ColorF5Brown
+ClosedCaptionToggle Dimmer DisplaySwap DVR Exit FavoriteClear0
+FavoriteClear1 FavoriteClear2 FavoriteClear3 FavoriteRecall0
+FavoriteRecall1 FavoriteRecall2 FavoriteRecall3 FavoriteStore0
+FavoriteStore1 FavoriteStore2 FavoriteStore3 Guide GuideNextDay
+GuidePreviousDay Info InstantReplay Link ListProgram LiveContent Lock
+MediaApps MediaAudioTrack MediaLast MediaSkipBackward MediaSkipForward
+MediaStepBackward MediaStepForward MediaTopMenu NavigateIn NavigateNext
+NavigateOut NavigatePrevious NextFavoriteChannel NextUserProfile OnDemand
+Pairing PinPDown PinPMove PinPToggle PinPUp PlaySpeedDown PlaySpeedReset
+PlaySpeedUp RandomToggle RcLowBattery RecordSpeedNext RfBypass
+ScanChannelsToggle ScreenModeNext Settings SplitScreenToggle STBInput
+STBPower Subtitle Teletext VideoModeNext Wink ZoomToggle
+SoftLeft SoftRight VolumeDown VolumeUp
+""".split()
+_W3C_CODES = """
+Backquote Backslash BracketLeft BracketRight Comma Digit0 Digit1 Digit2
+Digit3 Digit4 Digit5 Digit6 Digit7 Digit8 Digit9 Equal IntlBackslash IntlRo
+IntlYen KeyA KeyB KeyC KeyD KeyE KeyF KeyG KeyH KeyI KeyJ KeyK KeyL KeyM
+KeyN KeyO KeyP KeyQ KeyR KeyS KeyT KeyU KeyV KeyW KeyX KeyY KeyZ Minus
+Period Quote Semicolon Slash AltLeft AltRight Backspace CapsLock ContextMenu
+ControlLeft ControlRight Enter MetaLeft MetaRight ShiftLeft ShiftRight Space
+Tab Convert KanaMode Lang1 Lang2 Lang3 Lang4 Lang5 NonConvert Delete End
+Help Home Insert PageDown PageUp ArrowDown ArrowLeft ArrowRight ArrowUp
+NumLock Numpad0 Numpad1 Numpad2 Numpad3 Numpad4 Numpad5 Numpad6 Numpad7
+Numpad8 Numpad9 NumpadAdd NumpadBackspace NumpadClear NumpadClearEntry
+NumpadComma NumpadDecimal NumpadDivide NumpadEnter NumpadEqual NumpadHash
+NumpadMemoryAdd NumpadMemoryClear NumpadMemoryRecall NumpadMemoryStore
+NumpadMemorySubtract NumpadMultiply NumpadParenLeft NumpadParenRight
+NumpadStar NumpadSubtract Escape Fn FnLock PrintScreen ScrollLock Pause
+BrowserBack BrowserFavorites BrowserForward BrowserHome BrowserRefresh
+BrowserSearch BrowserStop Eject LaunchApp1 LaunchApp2 LaunchMail
+MediaPlayPause MediaSelect MediaStop MediaTrackNext MediaTrackPrevious Power
+Sleep AudioVolumeDown AudioVolumeMute AudioVolumeUp WakeUp Hyper Super Turbo
+Abort Resume Suspend Again Copy Cut Find Open Paste Props Select Undo
+Hiragana Katakana Unidentified
+SoftLeft SoftRight VolumeDown VolumeUp
+""".split() + [f"F{n}" for n in range(1, 25)]
+# A code whose key is not its own name.
+_CODE_KEY = {
+    "Abort": "Cancel", "Sleep": "Standby", "Lang1": "HangulMode",
+    "Lang2": "HanjaMode", "Lang3": "Katakana", "Lang4": "Hiragana",
+    "Lang5": "ZenkakuHankaku", "IntlBackslash": "\\",
+    "NumpadBackspace": "Backspace", "NumpadClear": "Clear",
+    "NumpadClearEntry": "Clear", "NumpadComma": ",", "NumpadEqual": "=",
+    "NumpadHash": "#", "NumpadParenLeft": "(", "NumpadParenRight": ")",
+    "NumpadStar": "*",
+}
+_KEY_TO_CODE = {"Cancel": "Abort", "Standby": "Sleep"}
+# Windows virtual-key codes (keyCode) where one is defined.
+_VIRTUAL_KEY = {
+    "Cancel": 3, "Clear": 12, "Help": 47, "Select": 41, "Print": 42,
+    "Execute": 43, "Accept": 30, "ModeChange": 31, "Convert": 28,
+    "NonConvert": 29, "KanaMode": 21, "HangulMode": 21, "JunjaMode": 23,
+    "FinalMode": 24, "HanjaMode": 25, "KanjiMode": 25, "Process": 229,
+    "Attn": 246, "CrSel": 247, "ExSel": 248, "EraseEof": 249, "Play": 250,
+    "ZoomToggle": 251, "Standby": 95, "Alphanumeric": 240, "Katakana": 241,
+    "Hiragana": 242, "VolumeDown": 174, "VolumeUp": 175,
+    "IntlBackslash": 226, "IntlRo": 193, "NumpadBackspace": 8,
+    "NumpadClear": 12, "NumpadClearEntry": 12, "NumpadStar": 106,
+}
+_KEY_VALUES = set(_W3C_KEYS)
+for _code in _W3C_CODES:
+    if _code in _BY_CODE:
+        continue
+    _key = _CODE_KEY.get(_code, _code if _code in _KEY_VALUES
+                         else "Unidentified")
+    _BY_CODE[_code] = Key(
+        _key, _code, _VIRTUAL_KEY.get(_code) or _VIRTUAL_KEY.get(_key, 0),
+        _key if len(_key) == 1 else None,
+        NUMPAD if _code.startswith("Numpad") else 0)
+for _name in _W3C_KEYS:
+    if _name not in _BY_KEY:
+        _code = _KEY_TO_CODE.get(
+            _name, _name if _name in _BY_CODE and _BY_CODE[_name].key == _name
+            else "")
+        _BY_KEY[_name] = Key(_name, _code, _VIRTUAL_KEY.get(_name, 0))
+
 ALIASES = {"Esc": "Escape", "Return": "Enter", "Del": "Delete", "Space": " ",
            "Up": "ArrowUp", "Down": "ArrowDown", "Left": "ArrowLeft",
            "Right": "ArrowRight"}

@@ -21,6 +21,14 @@ NAMED = [(n, n, n, c, 0) for n, c in [
     (f"F{n}", f"F{n}", f"F{n}", 111 + n, 0) for n in range(1, 25)] + [
     ("Numpad5", "5", "Numpad5", 101, 3),
     ("NumpadEnter", "Enter", "NumpadEnter", 13, 3),
+    # review M4: names outside the US layout
+    ("Help", "Help", "Help", 47, 0),
+    ("Clear", "Clear", "", 12, 0),
+    ("Copy", "Copy", "Copy", 0, 0),
+    ("ZoomIn", "ZoomIn", "", 0, 0),
+    ("MediaPlay", "MediaPlay", "", 0, 0),
+    ("Abort", "Cancel", "Abort", 3, 0),
+    ("NumpadEqual", "=", "NumpadEqual", 0, 3),
 ]
 
 

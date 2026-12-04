@@ -177,12 +177,17 @@ def test_a_failing_step_leaves_the_started_browser_open(fixture_server,
 
 
 def test_with_no_browser_the_first_step_must_be_a_goto(pctx):
-    for first in ({"read": None}, {"goto": "${u}"}):
-        r = bt.browser_run(script={"steps": [first, {"as": "u",
-                                                     "eval": "1"}]},
-                           project_ctx=pctx)
-        assert isinstance(r, ToolError) and r.category == "validation"
-        assert str(r).startswith("no browser is running, so ")
+    r = bt.browser_run(script={"steps": [{"read": None}, {"as": "u",
+                                                          "eval": "1"}]},
+                       project_ctx=pctx)
+    assert isinstance(r, ToolError) and r.category == "validation"
+    assert str(r).startswith("no browser is running, so ")
+    # A first goto from a variable can never have it set (review L8).
+    r = bt.browser_run(script={"steps": [{"goto": "${u}"}, {"as": "u",
+                                                           "eval": "1"}]},
+                       project_ctx=pctx)
+    assert isinstance(r, ToolError) and r.category == "validation"
+    assert "u is read before any step sets it" in str(r)
     assert state.browser is None
 
 

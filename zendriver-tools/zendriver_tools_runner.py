@@ -102,10 +102,15 @@ class _Checker:
         self.items = []
         self.branches = []
         self.scripts = []      # (where, key, text) of eval, if and until
-        # (where, what, name, enclosing loops' item names) read through ${…}
-        # or as a for_each source.
+        # (where, what, name, enclosing loops' item names, position) read
+        # through ${…} or as a for_each source.
         self.references = []
         self.item_stack = []   # the item names of the loops around a step
+        # Script order (L8): each step's position, counted as steps are
+        # entered; a stored name is set once its step and the steps inside
+        # it are done.
+        self.position = 0
+        self.set_at = {}       # name -> the earliest position it is set
 
 
     def problem(self, where, message):
@@ -124,6 +129,17 @@ class _Checker:
         if not isinstance(step, dict):
             self.problem(path, "a step must be an object")
             return
+        self.position += 1
+        try:
+            self._step(step, path, level, loops)
+        finally:
+            a = step.get("as")
+            if (isinstance(a, str) and IDENTIFIER.match(a)
+                    and "for_each" not in step):
+                done = self.position + 0.5
+                self.set_at[a] = min(self.set_at.get(a, done), done)
+
+    def _step(self, step, path, level, loops):
         name = step.get("name")
         where = path
         if isinstance(name, str):
@@ -204,7 +220,7 @@ class _Checker:
             else:
                 self.references.append(
                     (where, f"{key}: ${{{inner}}}", _root(inner.strip()),
-                     tuple(self.item_stack)))
+                     tuple(self.item_stack), self.position))
 
     def string(self, step, key, where, required=True, empty_ok=False):
         value = step.get(key)
@@ -328,7 +344,8 @@ class _Checker:
             else:
                 self.references.append((where, f'for_each "{value}"',
                                         _root(value.strip()),
-                                        tuple(self.item_stack)))
+                                        tuple(self.item_stack),
+                                        self.position))
         elif isinstance(value, list):
             self.list_strings(value, where)
         else:
@@ -431,8 +448,14 @@ class _Checker:
                                  "loop inside a loop with the same item name; "
                                  "use another name")
                     break
-        for where, what, name, enclosing in self.references:
-            if name in enclosing or name in stored_names:
+        for where, what, name, enclosing, position in self.references:
+            if name in enclosing:
+                continue
+            if name in stored_names:
+                if self.set_at.get(name, position) >= position:
+                    self.problem(where, f"{what}: {name} is read before any "
+                                 "step sets it; move the step with as "
+                                 f'"{name}" before this one')
                 continue
             if name in item_names:
                 self.problem(where, f"{what}: {name} is the item of a loop "

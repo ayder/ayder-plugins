@@ -372,3 +372,42 @@ def test_an_unknown_key_names_the_closest_key():
     assert _problems({"steps": [{"click": "a", "timeout": 5}]}) == [
         'steps[0]: unknown key "timeout" for click; did you mean '
         'timeout_seconds?']
+
+
+# -- script order (review L8) -------------------------------------------------
+
+def test_a_name_read_before_any_step_sets_it_is_refused():
+    assert _problems({"steps": [
+        {"goto": "https://example.com/"},
+        {"click": "${sel}"},
+        {"as": "sel", "eval": "'h1'"},
+        {"for_each": [1, 2], "as": "n", "steps": [
+            {"name": "early", "type": "${field}", "value": "x"},
+            {"as": "field", "eval": "'input'"}]},
+        {"as": "own", "goto": "${own}"},
+        {"repeat": [{"for_each": "done", "as": "d", "steps": [
+            {"sleep": 0}]}], "as": "done", "until": "true"},
+    ]}) == [
+        'steps[1]: click: ${sel}: sel is read before any step sets it; move '
+        'the step with as "sel" before this one',
+        'steps[3].steps[0] (early): type: ${field}: field is read before any '
+        'step sets it; move the step with as "field" before this one',
+        'steps[4]: goto: ${own}: own is read before any step sets it; move '
+        'the step with as "own" before this one',
+        'steps[5].repeat[0]: for_each "done": done is read before any step '
+        'sets it; move the step with as "done" before this one',
+    ]
+
+
+def test_a_name_set_earlier_may_be_read_later():
+    _ok({"steps": [
+        {"goto": "https://example.com/"},
+        {"for_each": [1, 2], "as": "n", "steps": [
+            {"if": "vars.n === 1", "then": [
+                {"as": "link", "eval": "'a'"}]},
+            {"click": "${link}"}]},
+        {"for_each": "link", "as": "l", "steps": [{"click": "${l}"}]},
+        {"repeat": [{"as": "page", "eval": "1"}], "as": "rounds",
+         "until": "true"},
+        {"type": "input", "value": "${rounds}"},
+    ]})

@@ -15,6 +15,15 @@ Use `fetch_web` for static pages and documentation. Use the browser when a page 
 4. `browser_click(selector)` clicks the first visible match. `browser_type(selector, value)` replaces the value of the first visible text field that matches and reports how many characters it typed, never the value itself. `browser_press(key)` presses one real key (see Keys).
 5. `browser_close()` when the task is done.
 
+## Tabs
+
+- Every tool acts on the current tab. `browser_open` names it in its result: `t1 | <URL> | <title>`. Ids are `t1`, `t2`, … in opening order and are never reused.
+- `browser_open(url, new_tab=true)` opens the URL in a new tab and makes it current. The browser's other options stay as they are.
+- A page can open tabs itself: a `target="_blank"` link, `window.open`, a popup. Such a tab gets the next id, but the current tab stays current. Its console capture follows the tab that opened it.
+- `browser_tabs()` lists the open tabs as `<id> | <URL> | <title>`, the current one marked `*`. Call it after a click that may have opened a tab. `browser_tabs(switch_to="t2")` makes `t2` current.
+- `browser_close(tab="t2")` closes one tab. If it was current, the open tab with the lowest id becomes current. Closing the last tab stops the browser, as `browser_close()` does. A tab that closes by itself (a popup that calls `window.close()`) follows the same rule.
+- The current tab is always the one in front. Chrome renders only the front tab, so a page in a background tab would not load lazy content or settle. The tools bring the current tab back to the front after a page opens a tab.
+
 The browser is a desktop by default: a 1920x1080 window, which leaves pages a viewport of about 1920x993. To see a site's phone version, start it with `browser_open(url, device="mobile")`: an Android phone with a 412x915 viewport, touch and a mobile user agent. Switching between desktop and mobile needs `browser_close()` first.
 
 ## Waiting and limits
@@ -176,7 +185,9 @@ Run it with `browser_run(script_path="scripts/prices.json", timeout_seconds=300,
 ## Console (debugging)
 
 - Capture is on automatically for local addresses (`localhost`, `127.0.0.1`) and off for remote ones; `browser_navigate` and `browser_open` switch it as the address changes.
-- `browser_console()` returns console messages and uncaught exceptions, then empties the buffer; `clear=false` keeps them.
+- `browser_console()` returns the current tab's console messages and uncaught exceptions, then empties the buffer; `clear=false` keeps them.
+- A line `--- <url>` names the page that logged the entries below it. A new line starts with each navigation and with each route change of a single-page app (`history.pushState`). An iframe's messages appear under the main page's URL.
+- Each tab keeps its last 500 entries. If older ones were dropped, the output says how many. To keep more, pass `browser_open(..., console_max_entries=2000)`. It applies to tabs opened after that call, including its own `new_tab`.
 - `browser_console(capture=true)` turns capture on without reloading, and also returns what the current page has logged so far. Pages already left are not recovered: to debug a multi-page flow on a remote site, start it with `browser_open(url, console=true)`.
 
 ## Local and remote

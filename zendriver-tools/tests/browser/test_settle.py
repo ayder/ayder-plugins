@@ -27,9 +27,17 @@ def scrolls_notice(n):
             "the bottom of the page. Raise settle.max_scrolls.]")
 
 
-def unscrollable_notice(what):
+def unscrollable_notice(what, scroller=None):
+    if scroller:
+        return (f"[Settle: nothing could be scrolled ({what}). {scroller} "
+                f'scrolls: set settle.selector to "{scroller}".]')
     return (f"[Settle: nothing could be scrolled ({what}). If the content "
             "sits in a scrollable panel, set settle.selector to it.]")
+
+
+def instead_notice(scroller):
+    return (f'[Settle: the window does not scroll; "{scroller}" was scrolled '
+            f'instead. Set settle.selector to "{scroller}".]')
 
 
 @pytest.fixture(params=[True, False], ids=["capture-on", "capture-off"])
@@ -224,9 +232,11 @@ def test_full_resource_buffer_still_waits(open_page):
 @pytest.mark.browser
 def test_selector_settles_a_scrollable_panel(open_page):
     open_page("settle_panel.html")
-    lines, _ = _eval(EMPTY_SRC, settle=True)     # the window cannot scroll
-    assert lines[0] == unscrollable_notice("the window does not scroll")
-    assert int(lines[1]) > 10
+    # The window cannot scroll, so settle scrolls the panel instead (D54).
+    lines, _ = _eval(EMPTY_SRC + " + ',' + document.getElementById('panel')"
+                     ".scrollTop", settle=True)
+    assert lines == [instead_notice("#panel"), '"0,0"']
+    open_page("settle_panel.html")
     _wait_for_first_screen(
         "document.getElementById('panel').getBoundingClientRect().bottom")
     _eval("document.getElementById('panel').scrollTop = 100")
@@ -239,13 +249,115 @@ def test_selector_settles_a_scrollable_panel(open_page):
 @pytest.mark.browser
 def test_an_app_layout_says_to_set_the_selector(open_page):
     """Review L3: the window does not scroll and the content sits in #main.
-    Settle says so; with the selector the images load."""
+    Settle scrolls #main instead and names it (D54). With a selector that
+    does not scroll, it names #main and scrolls nothing else; with #main,
+    the images load."""
     open_page("settle_app.html")
     lines, _ = _read(settle=True)
-    assert lines[0] == unscrollable_notice("the window does not scroll")
+    assert lines[0] == instead_notice("#main")
+    open_page("settle_app.html")
     lines, _ = _eval(EMPTY_SRC, settle={"selector": "body"})
-    assert lines[0] == unscrollable_notice("'body' does not scroll")
+    assert lines[0] == unscrollable_notice("'body' does not scroll", "#main")
+    assert int(lines[1]) > 10
     lines, _ = _eval(EMPTY_SRC, settle={"selector": "#main"})
+    assert lines == ["0"]
+
+
+# -- a view that does not move (phase 5, 5.2; advice-4 c and addendum; D54) -
+
+BATCHES = "document.title"      # "batches 3" once every batch has loaded
+
+
+@pytest.mark.browser
+@pytest.mark.parametrize("page", ["settle_batches.html",
+                                  "settle_batches_smooth.html"])
+def test_an_ordinary_or_smooth_page_still_loads_its_list(open_page, page):
+    open_page(page)
+    lines, _ = _eval(BATCHES + " + ',' + scrollY", settle=True)
+    assert lines == ['"batches 3,0"']
+
+
+@pytest.mark.browser
+@pytest.mark.parametrize("page", ["settle_stub.html", "settle_stub_all.html"])
+def test_a_page_that_replaced_its_scroll_functions_still_loads(open_page,
+                                                               page):
+    """bim's case: the page replaced window.scrollTo (settle_stub_all.html
+    also scroll, scrollBy and Element's) and has CSS smooth scrolling.
+    Settle runs in an isolated world, where scrollTo is Chrome's own."""
+    open_page(page)
+    assert _eval("String(window.scrollTo).includes('native code')")[0] == \
+        ["false"]
+    lines, _ = _eval(BATCHES + " + ',' + scrollY", settle=True)
+    assert lines == ['"batches 3,0"']
+
+
+@pytest.mark.browser
+def test_a_snapping_page_settles_with_no_notice(open_page):
+    open_page("settle_snap.html")
+    lines, took = _eval("scrollY", settle=True)
+    assert lines == ["0"]
+    assert took < 6, took
+
+
+@pytest.mark.browser
+@pytest.mark.parametrize("page, scroller", [
+    ("settle_body_scroller.html", "body"),
+    ("settle_app_panel.html", "#app")])
+def test_a_window_stuck_from_the_start_settles_the_real_scroller(
+        open_page, page, scroller):
+    """The window does not move; settle scrolls the body when it scrolls,
+    otherwise the largest panel, says so, and puts it back."""
+    open_page(page)
+    where = ("document.body" if scroller == "body"
+             else "document.getElementById('app')")
+    lines, _ = _eval(f"{BATCHES} + ',' + {where}.scrollTop", settle=True)
+    assert lines == [instead_notice(scroller), '"batches 3,0"']
+
+
+@pytest.mark.browser
+@pytest.mark.parametrize("page", ["settle_scroll_lock.html",
+                                  "settle_scroll_back.html"])
+def test_a_view_that_never_moves_ends_quickly_with_the_notice(open_page,
+                                                              page):
+    """A scroll lock (nothing scrolls), and a page that puts every scroll
+    back: two stuck rounds end settle, with nothing to name."""
+    open_page(page)
+    lines, took = _eval(BATCHES, settle=True)
+    assert lines == [unscrollable_notice("the window does not scroll"),
+                     '"batches 0"']
+    assert took < 3, took
+
+
+@pytest.mark.browser
+@pytest.mark.parametrize("page, selector", [
+    ("settle_boxes.html", "#wrap"),             # overflow: visible
+    ("settle_boxes.html", "#clip"),             # overflow: clip
+    ("settle_chat_reverse.html", "#chat")])     # starts at its bottom
+def test_a_selector_that_does_not_move_ends_quickly(open_page, page,
+                                                    selector):
+    open_page(page)
+    lines, took = _eval("1", settle={"selector": selector})
+    assert lines == [unscrollable_notice(f"{selector!r} does not scroll"),
+                     "1"]
+    assert took < 3, took
+
+
+@pytest.mark.browser
+def test_a_stuck_selector_names_the_pages_scroller(open_page):
+    """Only the element given is scrolled; the page's scroller is named as
+    advice."""
+    open_page("settle_app_panel.html")
+    lines, took = _eval(BATCHES, settle={"selector": "#list"})
+    assert lines == [unscrollable_notice("'#list' does not scroll", "#app"),
+                     '"batches 0"']
+    assert took < 3, took
+
+
+@pytest.mark.browser
+def test_a_scrollable_selector_is_unchanged(open_page):
+    open_page("settle_boxes.html")
+    lines, _ = _eval("document.getElementById('ok').scrollTop",
+                     settle={"selector": "#ok"})
     assert lines == ["0"]
 
 

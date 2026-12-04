@@ -1,0 +1,27 @@
+<!doctype html>
+<html>
+<head><title>Panel</title>
+<style>
+body { margin: 0; }
+#panel { height: 400px; overflow: auto; }
+.item { height: 300px; }
+img { display: block; width: 50px; height: 50px; }
+</style>
+</head>
+<body>
+<div id="panel">
+<script>
+// The content scrolls inside #panel; the window itself cannot scroll.
+for (let i = 0; i < 20; i++)
+  document.write(`<div class="item"><p>Panel item ${i}</p><img data-src="/img.png?panel=${i}" alt="panel ${i}"></div>`);
+</script>
+</div>
+<script>
+const io = new IntersectionObserver((entries) => {
+  for (const e of entries) if (e.isIntersecting) {
+    e.target.src = e.target.dataset.src; io.unobserve(e.target); }
+});
+document.querySelectorAll("img[data-src]").forEach((i) => io.observe(i));
+</script>
+</body>
+</html>

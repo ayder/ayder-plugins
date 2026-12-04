@@ -64,6 +64,12 @@ class _QuietHandler(http.server.SimpleHTTPRequestHandler):
             return
         # /__slow/<file>: the fixture file, served after 0.8 s (a page whose
         # load event comes late).
+        # /__delay/<ms>/<file>: the fixture file, served after <ms> ms.
+        if self.path.startswith("/__delay/"):
+            _, _, ms, rest = self.path.split("/", 3)
+            self.server.stopping.wait(int(ms) / 1000)
+            self.path = "/" + rest
+            return super().do_GET()
         if self.path.startswith("/__slow/"):
             self.server.stopping.wait(0.8)
             self.path = self.path[len("/__slow"):]

@@ -1,0 +1,28 @@
+<!doctype html>
+<html>
+<head><title>Infinite feed</title>
+<style>.row { height: 200px; }</style>
+</head>
+<body>
+<div id="feed"></div>
+<script>
+// Infinite scroll: 1000 px more whenever the reader is near the bottom.
+window.__batches = 0;
+const feed = document.getElementById("feed");
+function more() {
+  for (let i = 0; i < 5; i++) {
+    const d = document.createElement("div");
+    d.className = "row";
+    d.textContent = "Row " + (window.__batches * 5 + i);
+    feed.append(d);
+  }
+  window.__batches++;
+}
+for (let i = 0; i < 6; i++) more();
+addEventListener("scroll", () => {
+  if (innerHeight + scrollY >= document.documentElement.scrollHeight - 1200)
+    more();
+});
+</script>
+</body>
+</html>

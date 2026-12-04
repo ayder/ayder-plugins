@@ -104,29 +104,44 @@ async def setup_tab(tab, capture):
 async def navigate_and_wait(tab, url, deadline):
     """Arm the lifecycle observer, navigate, and wait for the destination's
     main-frame load with its loader. Events arriving before the navigate
-    response are buffered, then matched (review 3, finding 3)."""
+    response are buffered, then matched (review 3, finding 3).
+
+    A same-document navigation (a URL that differs only by its fragment) has
+    no loader and sends no load: Page.navigate returns no loaderId for it
+    (step 1.1 probe). It succeeds once the main frame reports
+    navigatedWithinDocument, or once the tab's URL equals the requested URL
+    (spec §5.1, H4)."""
     from zendriver import cdp
     events = []
     signaled = asyncio.Event()
 
-    async def on_lifecycle(ev):
+    async def on_event(ev):
         events.append(ev)
         signaled.set()
 
-    tab.add_handler(cdp.page.LifecycleEvent, on_lifecycle)
+    tab.add_handler(cdp.page.LifecycleEvent, on_event)
+    tab.add_handler(cdp.page.NavigatedWithinDocument, on_event)
     try:
         frame_id, loader_id, error_text, _is_download = await tab.send(
             cdp.page.navigate(url))
         if error_text:
             raise NavigationError(f"navigation failed: {error_text}")
+        same_document = loader_id is None
         pos = 0
         while True:
             while pos < len(events):
                 ev = events[pos]
                 pos += 1
-                if (ev.name == "load" and ev.frame_id == frame_id
-                        and (loader_id is None or ev.loader_id == loader_id)):
+                if ev.frame_id != frame_id:
+                    continue
+                if same_document:
+                    if isinstance(ev, cdp.page.NavigatedWithinDocument):
+                        return
+                elif (isinstance(ev, cdp.page.LifecycleEvent)
+                        and ev.name == "load" and ev.loader_id == loader_id):
                     return
+            if same_document and await tab.evaluate("location.href") == url:
+                return
             signaled.clear()
             if pos < len(events):
                 continue  # an event arrived while clearing
@@ -134,11 +149,17 @@ async def navigate_and_wait(tab, url, deadline):
             if remaining <= 0:
                 raise state.DeadlineExpired("page did not load before the deadline")
             try:
-                await asyncio.wait_for(signaled.wait(), remaining)
+                # A same-document navigation also re-checks the URL.
+                await asyncio.wait_for(
+                    signaled.wait(),
+                    min(remaining, 0.1) if same_document else remaining)
             except asyncio.TimeoutError:
-                raise state.DeadlineExpired("page did not load before the deadline")
+                if not same_document or time.monotonic() >= deadline:
+                    raise state.DeadlineExpired(
+                        "page did not load before the deadline")
     finally:
-        tab.remove_handlers(cdp.page.LifecycleEvent, on_lifecycle)
+        tab.remove_handlers(cdp.page.LifecycleEvent, on_event)
+        tab.remove_handlers(cdp.page.NavigatedWithinDocument, on_event)
 
 
 async def _on_tools_added(ev):

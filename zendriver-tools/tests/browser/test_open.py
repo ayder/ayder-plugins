@@ -48,3 +48,19 @@ def test_desktop_viewport(fixture_server):
     # Chrome keeps part of the 1080 px window height for itself.
     w, h = _js("[window.innerWidth, window.innerHeight]")
     assert w == 1920 and h > 900, (w, h)
+
+
+def test_fragment_only_open_is_same_document(fixture_server):
+    """H4 / AC-7: a URL that differs only by its fragment succeeds once the
+    tab's URL equals it, without waiting for a load that never comes."""
+    import time
+    url = fixture_server + "/page.html"
+    assert isinstance(bt.browser_open(url=url), ToolSuccess)
+    _js("window.__n = 1")
+    t0 = time.monotonic()
+    r = bt.browser_open(url=url + "#part", timeout_seconds=10)
+    elapsed = time.monotonic() - t0
+    assert isinstance(r, ToolSuccess), r
+    assert elapsed < 2, elapsed
+    assert str(r).split("\n")[1].startswith(f"t1 | {url}#part | Fixture Page")
+    assert _js("window.__n") == 1      # not reloaded

@@ -21,6 +21,12 @@ import zendriver_tools_validation as v
 import zendriver_tools_webmcp as zwebmcp
 from zendriver_tools_format import format_eval, format_read, untrusted_line
 
+
+def page_line(url, title):
+    """The untrusted-content line, then `<tab id> | <url> | <title>`: the
+    output of the action tools (spec §5.2)."""
+    return f"{untrusted_line(url)}\n{state.current_tab_id()} | {url} | {title}"
+
 MISSING_DRIVER = (
     "zendriver is not installed in ayder's Python environment. Reinstall the "
     "plugin with its dependencies: ayder install-plugin <source> --force --yes")
@@ -136,13 +142,17 @@ def browser_click(selector=None, timeout_seconds=30):
                 " if (el.getClientRects().length > 0) {"
                 " el.scrollIntoView({block: 'center'}); el.click(); return true; } }"
                 " return false; })()")
-        while True:
-            if ctx.deadline - time.monotonic() <= 0:
-                raise state.DeadlineExpired(
-                    f"selector {selector!r} not clickable before the deadline")
-            if await state.tab.evaluate(expr):
-                break
-            await asyncio.sleep(0.1)
+        async def click():
+            while True:
+                if ctx.deadline - time.monotonic() <= 0:
+                    raise state.DeadlineExpired(
+                        f"selector {selector!r} not clickable before the deadline")
+                if await state.tab.evaluate(expr):
+                    return
+                await asyncio.sleep(0.1)
+
+        # A click that starts a navigation returns the new page (spec §5.2).
+        await zb.wait_after_action(state.tab, ctx.deadline, click)
         url = await state.tab.evaluate("location.href")
         title = await state.tab.evaluate("document.title")
         return url, title
@@ -151,7 +161,7 @@ def browser_click(selector=None, timeout_seconds=30):
         url, title = state.run_call(work, timeout_s=timeout_seconds)
     except Exception as e:
         return _map_error(e)
-    return ToolSuccess(f"{untrusted_line(url)}\n{url} | {title}")
+    return ToolSuccess(page_line(url, title))
 
 
 def browser_type(selector=None, value=None, timeout_seconds=30):

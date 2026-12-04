@@ -162,6 +162,91 @@ async def navigate_and_wait(tab, url, deadline):
         tab.remove_handlers(cdp.page.NavigatedWithinDocument, on_event)
 
 
+# How long an action's main frame has to start a navigation (spec §5.2).
+NAVIGATION_START_WINDOW = 1.0
+
+
+async def wait_after_action(tab, deadline, action):
+    """Run `action` (a coroutine function) with a navigation observer armed
+    before it. If the main frame starts a navigation within
+    NAVIGATION_START_WINDOW seconds, wait for it, bounded by the deadline: a
+    cross-document navigation until the new document's load, a
+    same-document one until navigatedWithinDocument, and one that stops
+    without a new document (a download, a 204) until frameStoppedLoading.
+    Returns the action's result (spec §5.2, U5).
+
+    Every navigation kind sends frameStartedLoading on the main frame within
+    a few milliseconds (step 1.1 probe); frameRequestedNavigation and
+    frameStartedNavigating are counted too, except a request for another
+    tab or a download."""
+    from zendriver import cdp
+    tree = await tab.send(cdp.page.get_frame_tree())
+    main = tree.frame.id_
+    events = []
+    signaled = asyncio.Event()
+
+    async def on_event(ev):
+        events.append(ev)
+        signaled.set()
+
+    kinds = (cdp.page.FrameRequestedNavigation, cdp.page.FrameStartedNavigating,
+             cdp.page.FrameStartedLoading, cdp.page.FrameStoppedLoading,
+             cdp.page.NavigatedWithinDocument, cdp.page.FrameNavigated,
+             cdp.page.LifecycleEvent)
+    for k in kinds:
+        tab.add_handler(k, on_event)
+    try:
+        result = await action()
+        start_by = min(deadline, time.monotonic() + NAVIGATION_START_WINDOW)
+        started = False
+        new_loader = None
+        pos = 0
+        while True:
+            while pos < len(events):
+                ev = events[pos]
+                pos += 1
+                if isinstance(ev, cdp.page.FrameNavigated):
+                    if ev.frame.parent_id is None:
+                        started = True
+                        new_loader = ev.frame.loader_id
+                    continue
+                if ev.frame_id != main:
+                    continue
+                if isinstance(ev, cdp.page.FrameRequestedNavigation):
+                    if ev.disposition == \
+                            cdp.page.ClientNavigationDisposition.CURRENT_TAB:
+                        started = True
+                elif isinstance(ev, (cdp.page.FrameStartedNavigating,
+                                     cdp.page.FrameStartedLoading)):
+                    started = True
+                elif isinstance(ev, cdp.page.NavigatedWithinDocument):
+                    return result
+                elif isinstance(ev, cdp.page.LifecycleEvent):
+                    if (ev.name == "load" and new_loader is not None
+                            and ev.loader_id == new_loader):
+                        return result
+                elif isinstance(ev, cdp.page.FrameStoppedLoading):
+                    if started and new_loader is None:
+                        return result   # ended without a new document
+            signaled.clear()
+            if pos < len(events):
+                continue
+            now = time.monotonic()
+            if not started and now >= start_by:
+                return result           # no navigation started
+            limit = deadline if started else start_by
+            if now >= deadline:
+                raise state.DeadlineExpired(
+                    "the page the action opened did not load before the deadline")
+            try:
+                await asyncio.wait_for(signaled.wait(), limit - now)
+            except asyncio.TimeoutError:
+                pass
+    finally:
+        for k in kinds:
+            tab.remove_handlers(k, on_event)
+
+
 async def _on_tools_added(ev):
     for t in ev.tools:
         state.webmcp_tools[(str(t["frameId"]), t["name"])] = t

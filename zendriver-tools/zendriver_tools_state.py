@@ -45,6 +45,12 @@ class DeadlineExpired(Exception):
     pass
 
 
+def current_tab_id():
+    """The acting tab's id for tool output. One tab until tabs arrive (phase
+    4); new output takes the id from here, never a literal (L7)."""
+    return "t1"
+
+
 def clear_browser():
     """Forget the browser and everything its start recorded: the next
     browser_open starts a fresh one. Called once its process is reaped, by

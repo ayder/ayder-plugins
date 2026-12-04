@@ -62,6 +62,11 @@ class _QuietHandler(http.server.SimpleHTTPRequestHandler):
         if self.path.startswith("/__hang"):
             self.server.stopping.wait(60)
             return
+        # /__slow/<file>: the fixture file, served after 0.8 s (a page whose
+        # load event comes late).
+        if self.path.startswith("/__slow/"):
+            self.server.stopping.wait(0.8)
+            self.path = self.path[len("/__slow"):]
         return super().do_GET()
 
 

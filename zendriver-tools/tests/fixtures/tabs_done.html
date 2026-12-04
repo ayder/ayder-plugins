@@ -6,12 +6,19 @@
      payment popup does (D50 amended). Each action is counted in the
      opener first, so a test can see that it went through exactly once. -->
 <h1>Done</h1>
-<button id="done"
-        onclick="opener.__done = (opener.__done || 0) + 1; window.close()">
-  done</button>
-<form id="f" onsubmit="opener.__submits = (opener.__submits || 0) + 1;
-                       opener.__sent = q.value; window.close(); return false">
+<button id="done" onclick="count('__done'); window.close()">done</button>
+<form id="f" onsubmit="count('__submits', q.value); window.close(); return false">
   <input id="q" type="text">
 </form>
+<script>
+// Counted in the opener while it is open; a closed opener counts nothing,
+// and the popup still closes.
+function count(name, sent) {
+  try {
+    opener[name] = (opener[name] || 0) + 1;
+    if (sent !== undefined) opener.__sent = sent;
+  } catch (e) {}
+}
+</script>
 </body>
 </html>

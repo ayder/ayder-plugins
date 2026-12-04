@@ -650,7 +650,7 @@ async def sync_tabs():
     pages = {i.target_id: i for i in infos if i.type_ == "page"}
     for ts in list(state.tabs.values()):
         if ts.tab.target_id not in pages:
-            now = state.remove_tab(ts)
+            now = state.remove_tab(ts, by_itself=True)
             if now is not None:
                 # The current tab closed by itself; this listing call shows
                 # it, and acts on the new current tab (D50).
@@ -777,7 +777,7 @@ async def _on_target_destroyed(event):
                 call.tab_gone(None)
             await stop
             return
-        now = state.remove_tab(ts)
+        now = state.remove_tab(ts, by_itself=True)
         if call is not None:
             call.tab_gone(state.current_id)
         elif now is not None:

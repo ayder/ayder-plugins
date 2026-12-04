@@ -203,15 +203,24 @@ def add_tab(tab, capture=False):
     return ts
 
 
-def remove_tab(ts):
-    """Forget a closed tab. If it was current, the remaining tab with the
-    lowest id becomes current (spec §8.1); returns that TabState, or None
-    when the closed tab was not current or none remain."""
+def remove_tab(ts, by_itself=False):
+    """Forget a closed tab. If it was current, another tab becomes current
+    (spec §8.1, D50): for a tab that closed by itself, the tab that opened
+    it if that is still open, as Chrome shows it (the user, 2026-12-04);
+    otherwise, and always for browser_close(tab), the remaining tab with
+    the lowest id. Returns the new current TabState, or None when the
+    closed tab was not current or none remain."""
     global current_id
     tabs.pop(ts.id, None)
     if current_id != ts.id:
         return None
-    current_id = min(tabs, key=lambda i: int(i[1:])) if tabs else None
+    opener = next((t for t in tabs.values() if ts.opener is not None
+                   and t.tab.target_id == ts.opener), None) \
+        if by_itself else None
+    if opener is not None:
+        current_id = opener.id
+    else:
+        current_id = min(tabs, key=lambda i: int(i[1:])) if tabs else None
     return tabs.get(current_id)
 
 

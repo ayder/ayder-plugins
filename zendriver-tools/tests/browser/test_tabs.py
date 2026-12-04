@@ -333,26 +333,47 @@ def test_a_popup_that_closes_itself_leaves_the_list(fixture_server):
     assert _front() == ["t1"]
 
 
-@pytest.mark.parametrize("console", [None, False])
-def test_when_the_current_tab_closes_itself_the_lowest_id_is_current(
-        fixture_server, console):
-    base = fixture_server
-    _ok(bt.browser_open(url=f"{base}/tabs_opener.html", console=console))
-    _ok(bt.browser_click(selector="#blank"))
+def _close_itself_from_t3(base, console=None, close_opener=False):
+    """t1 an unrelated page, t2 the opener, t3 a popup t2 opened; the agent
+    is on t3, which then closes itself. With close_opener, t2 is closed
+    first. Returns the browser_tabs output that first saw the close."""
+    _ok(bt.browser_open(url=f"{base}/page.html", console=console))
+    _ok(bt.browser_open(url=f"{base}/tabs_opener.html", new_tab=True))
     _ok(bt.browser_click(selector="#popup"))
     _ok(bt.browser_tabs(switch_to="t3"))
+    if close_opener:
+        _ok(bt.browser_close(tab="t2"))
     _ok(bt.browser_eval(script="setTimeout(() => window.close(), 100); 1"))
     # The listing that first sees the close says the current tab changed
     # (D50), whichever of the close handler and the listing found it.
     seen = []
     assert _until(lambda: seen.append(_ok(bt.browser_tabs())) or
                   "closed" in seen[-1])
-    assert seen[-1].split("\n") == [
+    return seen[-1].split("\n")
+
+
+@pytest.mark.parametrize("console", [None, False])
+def test_when_the_current_tab_closes_itself_its_opener_is_current(
+        fixture_server, console):
+    """The user's rule (D50): the opener, as Chrome shows it, though t1 has
+    the lowest id."""
+    base = fixture_server
+    assert _close_itself_from_t3(base, console) == [
+        "[The current tab t3 closed; the current tab is now t2.]",
+        TABS,
+        f"t1 | {base}/page.html | Fixture Page",
+        f"* t2 | {base}/tabs_opener.html | Tab Opener"]
+    assert _value("location.pathname") == "/tabs_opener.html"
+    assert _front() == ["t2"]
+
+
+def test_with_its_opener_closed_the_lowest_id_is_current(fixture_server):
+    base = fixture_server
+    assert _close_itself_from_t3(base, close_opener=True) == [
         "[The current tab t3 closed; the current tab is now t1.]",
         TABS,
-        f"* t1 | {base}/tabs_opener.html | Tab Opener",
-        f"t2 | {base}/page.html | Fixture Page"]
-    assert _value("location.pathname") == "/tabs_opener.html"
+        f"* t1 | {base}/page.html | Fixture Page"]
+    assert _value("location.pathname") == "/page.html"
     assert _front() == ["t1"]
 
 
@@ -565,17 +586,38 @@ def test_a_run_goes_on_in_the_opener(fixture_server, tmp_path):
         "iterations": None}]
 
 
-def test_a_run_stops_when_the_new_current_tab_did_not_open_the_popup(
+_AFTER_DONE = {"steps": [{"click": "#done"},
+                         {"click": "#go"},
+                         {"type": "#q", "value": "meant for the opener"}]}
+
+
+def test_a_run_goes_on_in_the_opener_though_t1_has_the_lowest_id(
         fixture_server, tmp_path):
-    """Probe J's layout: t1 an unrelated page, t2 the opener, t3 the popup.
-    The lowest-id rule makes t1 current, which the run was not written
-    for."""
+    """Probe J's layout: t1 an unrelated page with the same buttons, t2 the
+    opener, t3 the popup. The opener becomes current (D50), so the run goes
+    on there."""
     base = fixture_server
     assert _on_done(base, first=f"{base}/tabs_opener.html") == "t3"
-    script = {"steps": [{"click": "#done"},
-                        {"click": "#go"},
-                        {"type": "#q", "value": "meant for the opener"}]}
-    r = bt.browser_run(script=script, save_to="run.json",
+    out = _run_ok(bt.browser_run(script=_AFTER_DONE,
+                                 project_ctx=_project(tmp_path)))
+    assert [n["notice"] for n in out["notices"]] == [
+        "[The click was sent; tab t3 then closed; the current tab is now "
+        "t2.]"]
+    assert _value("[window.__done, window.__go, q.value]") == [
+        1, 1, "meant for the opener"]
+    _ok(bt.browser_tabs(switch_to="t1"))
+    assert _value("[window.__go || 0, q.value, window.__done || 0]") == [
+        0, "", 0]
+
+
+def test_a_run_stops_when_the_popup_has_no_open_opener(fixture_server,
+                                                       tmp_path):
+    """The opener, t2, was closed first: the lowest id, t1, becomes
+    current, which the run was not written for."""
+    base = fixture_server
+    assert _on_done(base, first=f"{base}/tabs_opener.html") == "t3"
+    _ok(bt.browser_close(tab="t2"))
+    r = bt.browser_run(script=_AFTER_DONE, save_to="run.json",
                        project_ctx=_project(tmp_path))
     assert isinstance(r, ToolError)
     message = ("the click was sent; tab t3 then closed; the current tab is "
@@ -588,11 +630,39 @@ def test_a_run_stops_when_the_new_current_tab_did_not_open_the_popup(
     assert [n["notice"] for n in saved["notices"]] == [
         "[The click was sent; tab t3 then closed; the current tab is now "
         "t1.]"]
-    # t1 got nothing; the opener, t2, got the one click.
+    # t1 got nothing.
     assert _value("[window.__go || 0, q.value, window.__done || 0]") == [
         0, "", 0]
-    _ok(bt.browser_tabs(switch_to="t2"))
-    assert _value("window.__done") == 1
+
+
+def test_after_a_popup_closes_the_plain_tools_act_on_its_opener(
+        fixture_server):
+    """t1 an unrelated page, t2 the opener, t3 the popup."""
+    base = fixture_server
+    assert _on_done(base, first=f"{base}/page.html") == "t3"
+    assert _ok(bt.browser_click(selector="#done")) == (
+        "[The click was sent; tab t3 then closed; the current tab is now "
+        "t2.]")
+    assert _value("[location.pathname, window.__done]") == [
+        "/tabs_opener.html", 1]
+
+
+def test_the_next_call_acts_on_the_opener_and_says_so(fixture_server):
+    """The popup closes by itself between calls; t1 has the lowest id."""
+    base = fixture_server
+    _ok(bt.browser_open(url=f"{base}/page.html"))
+    _ok(bt.browser_open(url=f"{base}/tabs_opener.html", new_tab=True))
+    _ok(bt.browser_eval(script="closer.dataset.ms = '1000'; 1"))
+    _ok(bt.browser_click(selector="#closer"))
+    _ok(bt.browser_tabs(switch_to="t3"))
+    # Chrome closes the popup by itself. The test waits without a tool call,
+    # since a tool call during the wait would be the one to report it.
+    time.sleep(2.5)
+    r = _ok(bt.browser_eval(script="location.pathname"))
+    assert r.split("\n") == [
+        "[The current tab t3 closed; the current tab is now t2.]",
+        untrusted_line(f"{base}/tabs_opener.html"),
+        '"/tabs_opener.html"']
 
 
 def _run_ok(r):

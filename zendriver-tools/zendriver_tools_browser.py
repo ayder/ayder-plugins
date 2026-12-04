@@ -456,86 +456,109 @@ def make_open_config(exe, directory, headless, webmcp):
 
 async def open_work(ctx, url, profile, headless, console=None, webmcp=None,
                     device=None):
+    """browser_open: start the browser with these options if none is
+    running, then navigate the current tab; on a running browser, exactly
+    navigate_work."""
     if state.browser is not None:
-        kind = state.profile_kind
-        if profile is not None and kind != f"persistent:{profile}":
-            raise ConfigMismatch(
-                "a different profile is in use; call browser_close first")
-        if headless is not None and headless != state.headless_setting:
-            raise ConfigMismatch(
-                "a different headless setting is in use; call browser_close first")
-        if webmcp is not None and webmcp != state.webmcp_setting:
-            raise ConfigMismatch(
-                "a different webmcp setting is in use; call browser_close first")
-        if device is not None and device != state.device_setting:
-            raise ConfigMismatch(
-                "a different device setting is in use; call browser_close first")
-        # Capture is runtime-mutable, never a ConfigMismatch (D25/D26). An
-        # explicit value sticks; auto reclassifies the requested URL; an
-        # omitted value in explicit mode keeps the current setting.
-        if console is not None:
-            new_capture = console
-            state.console_auto = False
-        elif state.console_auto:
-            new_capture = zconsole.default_capture_for(url)
-        else:
-            new_capture = state.console_capture
-        if new_capture != state.console_capture:
-            if new_capture:
-                await enable_capture(state.tab, discard=True)
-            else:
-                await disable_capture(state.tab)
-        state.console_capture = new_capture
+        return await navigate_work(ctx, url, profile=profile,
+                                   headless=headless, console=console,
+                                   webmcp=webmcp, device=device)
+    await _launch(ctx, url, profile, headless, console, webmcp, device)
+    return await _navigate_current(ctx, url)
+
+
+async def navigate_work(ctx, url, profile=None, headless=None, console=None,
+                        webmcp=None, device=None):
+    """Navigate the running browser's current tab (browser_navigate, and
+    browser_open on a running browser): check that the start-up options
+    given match, reclassify console capture, then navigate and wait."""
+    kind = state.profile_kind
+    if profile is not None and kind != f"persistent:{profile}":
+        raise ConfigMismatch(
+            "a different profile is in use; call browser_close first")
+    if headless is not None and headless != state.headless_setting:
+        raise ConfigMismatch(
+            "a different headless setting is in use; call browser_close first")
+    if webmcp is not None and webmcp != state.webmcp_setting:
+        raise ConfigMismatch(
+            "a different webmcp setting is in use; call browser_close first")
+    if device is not None and device != state.device_setting:
+        raise ConfigMismatch(
+            "a different device setting is in use; call browser_close first")
+    # Capture is runtime-mutable, never a ConfigMismatch (D25/D26). An
+    # explicit value sticks; auto reclassifies the requested URL; an
+    # omitted value in explicit mode keeps the current setting.
+    if console is not None:
+        new_capture = console
+        state.console_auto = False
+    elif state.console_auto:
+        new_capture = zconsole.default_capture_for(url)
     else:
-        if state.cleanup_pending or state.pending_reap:
-            raise StillShuttingDown(
-                "the previous browser is still shutting down; try again later")
-        import zendriver as zd   # before the Chrome search: a missing driver
-        exe = chrome.resolve_executable()  # must not read as a missing Chrome
-        if profile is not None:
-            directory = profiles.prepare_profile(profile)
-            profiles.check_profile_lock(directory)
-            kind = f"persistent:{profile}"
-            throwaway = False
+        new_capture = state.console_capture
+    if new_capture != state.console_capture:
+        if new_capture:
+            await enable_capture(state.tab, discard=True)
         else:
-            directory = Path(tempfile.mkdtemp(prefix="ayder-zendriver-"))
-            kind = "throwaway"
-            throwaway = True
-        h = True if headless is None else headless
-        ctx.profile_dir = directory
-        ctx.throwaway = throwaway
-        config = make_open_config(exe, directory, h, webmcp)
-        state.webmcp_setting = True if webmcp is None else webmcp
-        state.device_setting = "desktop" if device is None else device
-        b = zd.Browser(config)   # retained BEFORE awaiting start (finding 2)
-        ctx.browser = b
-        ctx.launch_began = True
-        await b.start()
-        ctx.handle = b._process
-        state.browser = b
-        state.handle = b._process
-        state.profile_dir = directory
-        state.profile_kind = kind
-        state.headless_setting = h
-        if console is not None:
-            state.console_capture = console
-            state.console_auto = False
-        else:
-            state.console_capture = zconsole.default_capture_for(url)
-            state.console_auto = True
-        state.console_buffer.clear()
-        tab = None
-        while tab is None:
-            tab = b.main_tab
-            if tab is None:
-                if time.monotonic() >= ctx.deadline:
-                    raise state.DeadlineExpired("no tab appeared")
-                await asyncio.sleep(0.05)
-        state.tab = tab
-        await setup_tab(tab, state.console_capture)
-        await setup_device(tab, state.device_setting)
-        if state.webmcp_setting:
-            await setup_webmcp(tab)
+            await disable_capture(state.tab)
+    state.console_capture = new_capture
+    return await _navigate_current(ctx, url)
+
+
+async def _launch(ctx, url, profile, headless, console, webmcp, device):
+    """Start Chrome with the browser_open options and set up its first tab
+    before its first navigation."""
+    if state.cleanup_pending or state.pending_reap:
+        raise StillShuttingDown(
+            "the previous browser is still shutting down; try again later")
+    import zendriver as zd   # before the Chrome search: a missing driver
+    exe = chrome.resolve_executable()  # must not read as a missing Chrome
+    if profile is not None:
+        directory = profiles.prepare_profile(profile)
+        profiles.check_profile_lock(directory)
+        kind = f"persistent:{profile}"
+        throwaway = False
+    else:
+        directory = Path(tempfile.mkdtemp(prefix="ayder-zendriver-"))
+        kind = "throwaway"
+        throwaway = True
+    h = True if headless is None else headless
+    ctx.profile_dir = directory
+    ctx.throwaway = throwaway
+    config = make_open_config(exe, directory, h, webmcp)
+    state.webmcp_setting = True if webmcp is None else webmcp
+    state.device_setting = "desktop" if device is None else device
+    b = zd.Browser(config)   # retained BEFORE awaiting start (finding 2)
+    ctx.browser = b
+    ctx.launch_began = True
+    await b.start()
+    ctx.handle = b._process
+    state.browser = b
+    state.handle = b._process
+    state.profile_dir = directory
+    state.profile_kind = kind
+    state.headless_setting = h
+    if console is not None:
+        state.console_capture = console
+        state.console_auto = False
+    else:
+        state.console_capture = zconsole.default_capture_for(url)
+        state.console_auto = True
+    state.console_buffer.clear()
+    tab = None
+    while tab is None:
+        tab = b.main_tab
+        if tab is None:
+            if time.monotonic() >= ctx.deadline:
+                raise state.DeadlineExpired("no tab appeared")
+            await asyncio.sleep(0.05)
+    state.tab = tab
+    await setup_tab(tab, state.console_capture)
+    await setup_device(tab, state.device_setting)
+    if state.webmcp_setting:
+        await setup_webmcp(tab)
+
+
+async def _navigate_current(ctx, url):
     await navigate_and_wait(state.tab, url, ctx.deadline)
     final_url = await state.tab.evaluate("location.href")
     title = await state.tab.evaluate("document.title")

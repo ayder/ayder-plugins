@@ -127,7 +127,7 @@ from my_plugin.my_client import MyClient
 | Dir name ≠ `name` in plugin.toml | Install rejected | Keep them identical |
 | Intra-plugin import uses package path | `ModuleNotFoundError` at load time | Use bare module names |
 | Using builtin tag (`core`, `files`, …) | `PluginError: conflicts with builtin tag` | Use a plugin-specific tag |
-| Expecting auto-installed deps | `ImportError` at load time | User must run `ayder install-plugin` which prompts for deps |
+| Expecting auto-installed deps | `ImportError` at load time | User must run `ayder plugin install` which prompts for deps |
 
 ---
 
@@ -135,16 +135,16 @@ from my_plugin.my_client import MyClient
 
 ```bash
 # Install from local path
-ayder install-plugin ./my-plugin
+ayder plugin install ./my-plugin
 
 # Force-reinstall after changes
-ayder install-plugin ./my-plugin --force
+ayder plugin install ./my-plugin --force
 
 # See loading errors
 AYDER_LOG_LEVEL=DEBUG ayder
 
 # Check installed plugins
-ayder list-plugins
+ayder plugin list
 ```
 
 ---
@@ -153,8 +153,8 @@ ayder list-plugins
 
 ```bash
 # Subdirectory of a multi-plugin repo
-ayder install-plugin https://github.com/org/repo/tree/main/my-plugin
+ayder plugin install https://github.com/org/repo/tree/main/my-plugin
 
 # Root of a single-plugin repo
-ayder install-plugin https://github.com/org/my-plugin-repo
+ayder plugin install https://github.com/org/my-plugin-repo
 ```

@@ -1,0 +1,12 @@
+<!doctype html>
+<html>
+<head><title>Popup</title></head>
+<body>
+<!-- A popup that closes itself (spec §8.1): at once after loading with
+     ?auto, otherwise when its script calls window.close(). -->
+<h1>Popup</h1>
+<script>
+if (location.search.includes("auto")) setTimeout(() => window.close(), 300);
+</script>
+</body>
+</html>

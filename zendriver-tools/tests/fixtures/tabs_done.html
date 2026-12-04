@@ -1,0 +1,38 @@
+<!doctype html>
+<html>
+<head><title>Done</title></head>
+<body>
+<!-- A popup that closes itself on its own last action, as a sign-in or
+     payment popup does (D50 amended). Each action is counted in the
+     opener first, so a test can see that it went through exactly once. -->
+<h1>Done</h1>
+<button id="done" onclick="count('__done'); window.close()">done</button>
+<!-- Escape in this field closes the popup, as a dialog's key might. -->
+<input id="k" type="text"
+       onkeydown="if (event.key === 'Escape') { count('__keys'); window.close(); }">
+<form id="f" onsubmit="count('__submits', q.value); window.close(); return false">
+  <input id="q" type="text">
+</form>
+<script>
+// A page tool that closes its tab, as a sign-in page's tool might
+// (D50 amended, final re-check N4).
+document.modelContext.registerTool({
+  name: "finish", description: "Finishes and closes this popup.",
+  inputSchema: {type: "object", properties: {}},
+  execute: () => {
+    count("__finished");
+    window.close();
+    return {content: [{type: "text", text: "finished"}]};
+  },
+});
+// Counted in the opener while it is open; a closed opener counts nothing,
+// and the popup still closes.
+function count(name, sent) {
+  try {
+    opener[name] = (opener[name] || 0) + 1;
+    if (sent !== undefined) opener.__sent = sent;
+  } catch (e) {}
+}
+</script>
+</body>
+</html>

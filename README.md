@@ -10,15 +10,15 @@ Plugins maintained in this repository:
 |---|---|---|
 | [`python-tools`](#python-tools) | CST-based Python code editor | `libcst>=1.0` |
 | [`venv-tools`](#venv-tools) | Python virtual environment management | none |
-| [`zendriver-tools`](#zendriver-tools) | Drive a real Chrome browser (open, read, click, type, eval, console, close) | `zendriver>=0.18,<0.19` |
+| [`zendriver-tools`](#zendriver-tools) | Drive a real Chrome browser (open, navigate, read, click, type, press keys, eval, console, WebMCP, run scripts, tabs, close) | `zendriver>=0.18,<0.19` |
 
 ## External Plugins
 
 ayder plugins can be hosted anywhere — any public GitHub repository that contains a valid `plugin.toml` is installable directly:
 
 ```bash
-ayder install-plugin https://github.com/some-user/my-ayder-plugin
-ayder install-plugin https://github.com/some-org/ayder-tools/tree/main/my-plugin
+ayder plugin install https://github.com/some-user/my-ayder-plugin
+ayder plugin install https://github.com/some-org/ayder-tools/tree/main/my-plugin
 ```
 
 Community-contributed plugins are not listed here. If you're building one, see [README_AYDER_PLUGIN.md](README_AYDER_PLUGIN.md) for the plugin development guide and contract.
@@ -33,13 +33,13 @@ Install a plugin directly from a subdirectory of this repository:
 
 ```bash
 # Install globally (available in every project)
-ayder install-plugin https://github.com/ayder/ayder-plugins/tree/main/venv-tools
+ayder plugin install https://github.com/ayder/ayder-plugins/tree/main/venv-tools
 
 # Install project-locally (only for the current project)
-ayder install-plugin https://github.com/ayder/ayder-plugins/tree/main/venv-tools --project-local
+ayder plugin install https://github.com/ayder/ayder-plugins/tree/main/venv-tools --project
 
 # Install a plugin with pip dependencies
-ayder install-plugin https://github.com/ayder/ayder-plugins/tree/main/python-tools
+ayder plugin install https://github.com/ayder/ayder-plugins/tree/main/python-tools
 # → prompts to install libcst if not present; pass --yes to skip the prompt
 ```
 
@@ -47,32 +47,34 @@ ayder install-plugin https://github.com/ayder/ayder-plugins/tree/main/python-too
 
 ```bash
 # Useful during development or for private plugins
-ayder install-plugin /path/to/my-plugin
-ayder install-plugin ./venv-tools --project-local
+ayder plugin install /path/to/my-plugin
+ayder plugin install ./venv-tools --project
 ```
 
 ### Force-overwrite an existing install
 
 ```bash
-ayder install-plugin https://github.com/ayder/ayder-plugins/tree/main/venv-tools --force
+ayder plugin install https://github.com/ayder/ayder-plugins/tree/main/venv-tools --force
 ```
 
 ---
 
 ## Managing Plugins
 
+The `ayder plugin …` commands need ayder 2.5.12 or later. Older versions use `ayder install-plugin`, `update-plugin`, `uninstall-plugin` and `list-plugins`, which 2.5.x still accepts with a deprecation notice; 2.6.0 removes them. A plugin from this repository can also be named with a version or branch, such as `ayder plugin install zendriver-tools@v1.2.0`; see [docs/PLUGIN_GITHUB_SOURCES.md](docs/PLUGIN_GITHUB_SOURCES.md).
+
 ```bash
 # List all installed plugins (global and project-local)
-ayder list-plugins
+ayder plugin list
 
 # Update all plugins to their latest version
-ayder update-plugin
+ayder plugin update
 
 # Update a specific plugin
-ayder update-plugin venv-tools
+ayder plugin update venv-tools
 
 # Remove a plugin
-ayder uninstall-plugin python-tools
+ayder plugin uninstall python-tools
 ```
 
 ---
@@ -81,7 +83,7 @@ ayder uninstall-plugin python-tools
 
 **Global** (`~/.ayder/plugins/`) — available in every project on this machine.
 
-**Project-local** (`.ayder/plugins/` in project root) — only available when ayder is run from that project. Use `--project-local` when installing.
+**Project-local** (`.ayder/plugins/` in project root) — only available when ayder is run from that project. Use `--project` when installing.
 
 Project-local plugins take precedence over global ones if there are tool name conflicts. A plugin name cannot exist in both scopes simultaneously.
 
@@ -141,26 +143,36 @@ Permission: `x` for create/install/remove, `r` for list/activate.
 
 ### zendriver-tools
 
-Drive a real Chrome browser from ayder: read JavaScript-heavy pages, debug a localhost app, or work on a site you signed in to by hand. MVP: seven tools, one browser, one tab; macOS and Linux.
+Drive a real Chrome browser from ayder: read JavaScript-heavy pages, debug a localhost app, or work on a site you signed in to by hand. One browser with several tabs; macOS and Linux.
 
-**Tools:** `browser_open`, `browser_read`, `browser_click`, `browser_type`, `browser_eval`, `browser_console`, `browser_close`
+**Tools:** `browser_open`, `browser_navigate`, `browser_read`, `browser_click`, `browser_type`, `browser_press`, `browser_eval`, `browser_console`, `browser_webmcp_list`, `browser_webmcp_call`, `browser_run`, `browser_tabs`, `browser_close`
 
 | Tool | Description |
 |---|---|
-| `browser_open` | Open an `http`/`https`/`about:blank` URL and wait for load; starts Chrome (headless, throwaway profile by default) |
-| `browser_read` | Read rendered page text, optionally by CSS selector |
-| `browser_click` | Click the first visible element matching a CSS selector |
-| `browser_type` | Replace an input field's value (never echoes the value) |
-| `browser_eval` | Evaluate a JSON-valued JavaScript expression once; promises awaited |
-| `browser_console` | Read captured console messages and uncaught exceptions |
-| `browser_close` | Stop the browser; deletes a throwaway profile, keeps a persistent one |
+| `browser_open` | Open an `http`/`https`/`about:blank` URL and wait for load; starts Chrome (headless, throwaway profile by default) and sets its options; `new_tab=true` opens it in a new tab |
+| `browser_navigate` | Move the current tab to a URL and wait for load; starts Chrome with the defaults if none is running |
+| `browser_read` | Read rendered page text, optionally by CSS selector; `settle` first scrolls through lazy or infinite pages |
+| `browser_click` | Click the first visible element matching a CSS selector; waits for the page it opens |
+| `browser_type` | Replace an input field's value (never echoes the value); `submit=true` then presses Enter |
+| `browser_press` | Press one real key, with modifiers; editing shortcuts (select all, copy, paste, undo …) work |
+| `browser_eval` | Run JavaScript once: an expression or statements, the last value returned as JSON; top-level `await`; `settle` as for `browser_read` |
+| `browser_console` | Read the current tab's console messages and uncaught exceptions, each page's under a `--- <url>` line |
+| `browser_webmcp_list` | List the WebMCP tools the page exposes |
+| `browser_webmcp_call` | Call a page's WebMCP tool |
+| `browser_run` | Run a JSON script of steps in one call, inline or from a file: `goto`, `click`, `type`, `eval`, `settle`, `screenshot`, `if`, `repeat … until`, `for_each` loops with variables, retries and per-iteration errors |
+| `browser_tabs` | List the open tabs (`t1`, `t2`, …), including tabs the page opened; `switch_to` makes one current |
+| `browser_close` | Stop the browser; deletes a throwaway profile, keeps a persistent one. `tab` closes one tab |
 
-Permissions: `http` for open, `r` for read/console, `x` for click/type/eval, `w` for close. Open, click, type, eval and close are blocked in safe mode.
+Results longer than `max_chars` are saved whole to a file in the session scratch directory; `save_to` writes a result to a file of your choosing instead. Limits are defaults you can raise per call (`timeout_seconds` has no upper limit), and each limit message names the parameter to raise.
+
+Every tool acts on the current tab, which is kept in front so that a visible window shows it.
+
+Permissions: `http` for open and navigate, `r` for read, console, tabs and WebMCP list, `x` for click, type, press, eval, WebMCP call and run, `w` for close. All but read, console, tabs and WebMCP list are blocked in safe mode.
 
 **Install (project-local):**
 
 ```bash
-ayder install-plugin ./zendriver-tools --project
+ayder plugin install ./zendriver-tools --project
 ```
 
 **Signing in by hand (persistent profile):**

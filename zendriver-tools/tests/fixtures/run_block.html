@@ -1,0 +1,13 @@
+<!doctype html>
+<html>
+<head><title>Block</title></head>
+<body>
+<!-- A page that already holds a fixed property under the name browser_run
+     uses to hand vars to a script. -->
+<h1>Block</h1>
+<script>
+Object.defineProperty(globalThis, Symbol.for("zendriver-tools.bindings"),
+                      {value: ["page"], configurable: false, writable: false});
+</script>
+</body>
+</html>

@@ -1,0 +1,14 @@
+<!doctype html>
+<html>
+<head><title>Eval Page</title>
+<script>
+var pageVar = "page";
+function pageFn() { return "page-fn"; }
+window.__n = 0;
+</script>
+</head>
+<body>
+<div id="out">eval-page</div>
+<iframe srcdoc="<!doctype html><body id='inner'>framed</body>"></iframe>
+</body>
+</html>

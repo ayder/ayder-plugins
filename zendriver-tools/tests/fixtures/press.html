@@ -1,0 +1,48 @@
+<!doctype html>
+<html>
+<head><title>Press</title>
+<style>#list { display: none } #list.open { display: block }
+#modal[hidden] { display: none }</style>
+</head>
+<body>
+<input id="a1"><input id="a2"><input id="a3">
+<!-- A combobox whose list opens on focus. -->
+<input id="combo" role="combobox" autocomplete="off">
+<ul id="list"><li>one</li><li>two</li></ul>
+<input id="sel" value="select me please">
+<button id="open-modal">Open</button>
+<div id="modal" role="dialog" aria-modal="true" hidden>
+  <button id="m1">First</button><button id="m2">Last</button>
+</div>
+<form id="f" action="search_results.html">
+  <input id="fq" name="q"><button>Go</button>
+</form>
+<script>
+window.__clicks = 0;
+window.__focusEvents = [];
+document.addEventListener("click", function () { window.__clicks++; }, true);
+const combo = document.getElementById("combo");
+combo.addEventListener("focus", function () {
+  window.__focusEvents.push("focus");
+  document.getElementById("list").classList.add("open");
+});
+combo.addEventListener("focusin", function () { window.__focusEvents.push("focusin"); });
+combo.addEventListener("keydown", function (e) {
+  // What a combobox sees when the key arrives: is its list already open?
+  window.__focusEvents.push("keydown:" + e.key + ":list-" +
+    (document.getElementById("list").classList.contains("open") ? "open" : "closed"));
+});
+// A modal that traps focus and closes on Escape.
+const modal = document.getElementById("modal");
+window.__openModal = function () { modal.hidden = false; document.getElementById("m1").focus(); };
+modal.addEventListener("keydown", function (e) {
+  if (e.key === "Escape") { modal.hidden = true; window.__closed = true; }
+  if (e.key === "Tab") {
+    const first = document.getElementById("m1"), last = document.getElementById("m2");
+    if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+    else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+  }
+});
+</script>
+</body>
+</html>

@@ -1,0 +1,27 @@
+<!doctype html>
+<html>
+<head><title>Sign-in Popup</title></head>
+<body>
+<!-- A sign-in popup: its submit writes the name into the opener, then the
+     popup closes after ?ms= (the server's answer; -1: it stays open).
+     #nested opens a popup of its own 500 ms after the click. -->
+<h1>Sign in</h1>
+<form id="f" onsubmit="submitted(); return false"><input id="user" type="text"></form>
+<button id="nested"
+        onclick="setTimeout(() => window.open('tabs_signin_popup.html?ms=-1&level=' + (level + 1)), 500)">nested</button>
+<p id="who"></p>
+<script>
+const params = new URLSearchParams(location.search);
+const ms = Number(params.get("ms") ?? 1500);
+const level = Number(params.get("level") ?? 1);
+document.title = "Sign-in Popup " + level;
+function submitted() {
+  try {
+    opener.document.getElementById("who").textContent =
+      document.getElementById("user").value;
+  } catch (e) {}
+  if (ms >= 0) setTimeout(() => window.close(), ms);
+}
+</script>
+</body>
+</html>

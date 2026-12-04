@@ -1,0 +1,12 @@
+<!doctype html>
+<html>
+<head><title>Nav Second</title></head>
+<body>
+<div id="second">second-page</div>
+<!-- load waits for this image, served 0.8 s late -->
+<img src="/__slow/page.html" alt="">
+<script>
+window.addEventListener("load", function () { window.__loaded = true; });
+</script>
+</body>
+</html>

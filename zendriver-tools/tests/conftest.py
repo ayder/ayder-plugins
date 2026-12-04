@@ -44,7 +44,7 @@ _STAGE_IGNORE = shutil.ignore_patterns(
 @pytest.fixture
 def staged_project(tmp_path):
     """A temp project with this working tree's plugin copied into its
-    .ayder/plugins, as `ayder install-plugin --project` lays it out."""
+    .ayder/plugins, as `ayder plugin install --project` lays it out."""
     project = tmp_path / "project"
     shutil.copytree(PLUGIN_ROOT,
                     project / ".ayder" / "plugins" / "zendriver-tools",
@@ -56,23 +56,45 @@ class _QuietHandler(http.server.SimpleHTTPRequestHandler):
     def log_message(self, *args):  # keep test output clean
         pass
 
+    def do_GET(self):
+        # /__hang: a response that never finishes while the test runs (a
+        # page whose load never fires). Released when the server stops.
+        if self.path.startswith("/__hang"):
+            self.server.stopping.wait(60)
+            return
+        # /__slow/<file>: the fixture file, served after 0.8 s (a page whose
+        # load event comes late).
+        # /__delay/<ms>/<file>: the fixture file, served after <ms> ms.
+        if self.path.startswith("/__delay/"):
+            _, _, ms, rest = self.path.split("/", 3)
+            self.server.stopping.wait(int(ms) / 1000)
+            self.path = "/" + rest
+            return super().do_GET()
+        if self.path.startswith("/__slow/"):
+            self.server.stopping.wait(0.8)
+            self.path = self.path[len("/__slow"):]
+        return super().do_GET()
+
 
 @pytest.fixture
 def fixture_server():
     handler = functools.partial(_QuietHandler, directory=str(FIXTURES))
     srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    srv.stopping = threading.Event()
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     try:
         yield f"http://127.0.0.1:{srv.server_address[1]}"
     finally:
+        srv.stopping.set()
         srv.shutdown()
         srv.server_close()
 
 
 @pytest.fixture(autouse=True)
 def browser_teardown(request, tmp_path, monkeypatch):
-    """Browser tests: temp profiles root; afterwards kill any recorded
-    child through its handle, remove temp dirs, drain/stop/join/close the
+    """Browser tests: temp profiles root; afterwards end any recorded
+    child with the plugin's clean close (Browser.close, wait for the exit,
+    then terminate), remove temp dirs and its singleton folder, drain/stop/join/close the
     private loop and reset state — independent of plugin close/exit code."""
     is_browser = request.node.get_closest_marker("browser") is not None
     if is_browser:
@@ -81,21 +103,27 @@ def browser_teardown(request, tmp_path, monkeypatch):
     yield
     if not is_browser:
         return
+    import zendriver_tools_leftovers as zleft
     import zendriver_tools_state as state
-    h = state.handle
+    h, url, lo = state.handle, state.cdp_url, state.leftovers
+    throwaway = (state.profile_dir
+                 if state.profile_kind == "throwaway" else None)
+    if lo is not None and h is not None and h.poll() is None:
+        lo.read()
+    # The plugin's loop stops first: otherwise its handler sees the last
+    # tab go when Chrome closes and starts its own close, whose worker
+    # clears the next test's browser state.
+    state.reset_for_test()
     if h is not None:
+        # The plugin's clean close: Browser.close, then terminate (D55).
         try:
-            if h.poll() is None:
-                h.terminate()
-                try:
-                    h.wait(timeout=5)
-                except Exception:
-                    h.kill()
-                    h.wait(timeout=2)
+            zleft.end_chrome(h, url)
         except Exception:
             pass
+    # Chrome's singleton folder, as the plugin removes it (D55).
+    if lo is not None and (h is None or h.poll() is not None):
+        lo.remove()
     import shutil
-    if state.profile_dir is not None and state.profile_kind == "throwaway":
-        shutil.rmtree(state.profile_dir, ignore_errors=True)
+    if throwaway is not None:
+        shutil.rmtree(throwaway, ignore_errors=True)
     shutil.rmtree(tmp_path / "profiles", ignore_errors=True)
-    state.reset_for_test()

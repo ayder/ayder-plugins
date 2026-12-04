@@ -1,0 +1,13 @@
+<!doctype html>
+<html>
+<head><title>Closer</title></head>
+<body>
+<!-- A popup that closes itself after ?ms= milliseconds (D50). It has no
+     #go and no #q, so a call on it waits until it closes. -->
+<h1>Closer</h1>
+<script>
+const ms = Number(new URLSearchParams(location.search).get("ms"));
+setTimeout(() => window.close(), ms);
+</script>
+</body>
+</html>

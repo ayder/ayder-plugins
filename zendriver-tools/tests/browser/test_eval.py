@@ -33,12 +33,14 @@ def test_eval_title_promise_rejection_counter(fixture_server):
     assert _js("window.__n") == 1  # evaluated exactly once
 
 
-def test_eval_non_json_is_bounded_error(fixture_server):
-    # MVP: the string-form fallback is backlog 2; non-serialisable -> error
-    assert isinstance(bt.browser_open(url=fixture_server + "/page.html"),
-                      ToolSuccess)
+def test_eval_non_json_is_described(fixture_server):
+    # U1 (spec rev 2 §7): a top-level value JSON cannot hold returns a
+    # descriptive string instead of an error.
+    url = fixture_server + "/page.html"
+    assert isinstance(bt.browser_open(url=url), ToolSuccess)
     r = bt.browser_eval(script="() => 1")
-    assert isinstance(r, ToolError)
+    assert isinstance(r, ToolSuccess)
+    assert str(r) == untrusted_line(url) + '\n"() =>"'
 
 
 def test_eval_max_chars(fixture_server):

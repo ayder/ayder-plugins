@@ -26,13 +26,40 @@ def check_profile(name):
 
 
 def check_timeout(t):
-    if not isinstance(t, int) or isinstance(t, bool) or not 1 <= t <= 120:
-        raise ValidationError("timeout_seconds must be an integer from 1 to 120")
+    """Any number of 1 or more; no upper limit (spec §2.1, review L1)."""
+    if (not isinstance(t, (int, float)) or isinstance(t, bool)
+            or not 1 <= t < float("inf")):
+        raise ValidationError(
+            "timeout_seconds must be a number of 1 or more (default 30, "
+            "no upper limit)")
 
 
 def check_max_chars(m):
-    if not isinstance(m, int) or isinstance(m, bool) or not 1 <= m <= 100000:
-        raise ValidationError("max_chars must be an integer from 1 to 100000")
+    if not isinstance(m, int) or isinstance(m, bool) or m < 1:
+        raise ValidationError(
+            "max_chars must be an integer of 1 or more (default 20000, no "
+            "upper limit)")
+
+
+def check_preview_chars(n):
+    if not isinstance(n, int) or isinstance(n, bool) or n < 0:
+        raise ValidationError(
+            "preview_chars must be an integer of 0 or more")
+
+
+def check_navigation_start(s):
+    if (not isinstance(s, (int, float)) or isinstance(s, bool)
+            or not s >= 0 or s != s or s == float("inf")):
+        raise ValidationError(
+            "navigation_start_seconds must be a number of 0 or more")
+
+
+def check_console_max_entries(n):
+    """Any integer of 1 or more; no upper limit (spec §8.2, D43)."""
+    if not isinstance(n, int) or isinstance(n, bool) or n < 1:
+        raise ValidationError(
+            "console_max_entries must be an integer of 1 or more (default "
+            "500, no upper limit)")
 
 
 def check_bool(b, name):

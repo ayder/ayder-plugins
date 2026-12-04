@@ -883,9 +883,8 @@ def _message(exc):
     """A step failure's message from an exception."""
     if isinstance(exc, (actions.ActionError, VariableError)):
         return str(exc)
-    message = getattr(exc, "message", None)   # zendriver's ProtocolException
-    if isinstance(message, str) and message.strip():
-        return message.strip().split("\n")[0]
+    if type(exc).__name__ == "ProtocolException":
+        return actions._protocol_message(exc)
     text = str(exc).strip()
     return text or f"{type(exc).__name__} (the driver gave no message)"
 

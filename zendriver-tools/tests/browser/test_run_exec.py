@@ -800,3 +800,23 @@ def test_a_retried_loop_starts_again_without_its_old_values(fixture_server,
                            "row": [10, 20]}
     assert out["errors"] == []
     assert not any("iterations failed" in n for n in notes), notes
+
+
+
+def test_an_eval_cut_off_by_a_navigation_gives_a_short_error(fixture_server,
+                                                             pctx):
+    """Review N2: the driver's message alone, not its command and params,
+    which hold the script and every stored value."""
+    nav = ("vars.big.length; location.href = 'run_item.html?n=2'; "
+           "await new Promise(r => setTimeout(r, 3000)); 1")
+    text, partial = _failed(_run(pctx, [
+        {"goto": f"{fixture_server}/run_list.html"},
+        {"as": "big", "eval": "'x'.repeat(200000)"},
+        {"eval": nav}]))
+    message = partial["error"]["message"]
+    assert message == "eval failed: Inspected target navigated or closed"
+    assert len(text) < 2000, len(text)
+    r = bt.browser_eval(script="location.href = 'run_item.html?n=3'; "
+                               "await new Promise(r => setTimeout(r, 3000))")
+    assert isinstance(r, ToolError), r
+    assert str(r) == "eval failed: Inspected target navigated or closed"

@@ -259,12 +259,18 @@ async def press(deadline, key, mask=0, commands=None, selector=None,
 
 
 def _protocol_message(e):
+    """A driver error's message: a page exception's description, or else
+    the first line only. zendriver appends "command:" and "params:" lines,
+    and params holds the whole expression, which in browser_run includes
+    every stored value (review N2)."""
     detail = e.args[0] if e.args else None
-    msg = getattr(detail, "text", None) or str(e)
     exc_obj = getattr(detail, "exception", None)
     if exc_obj is not None and getattr(exc_obj, "description", None):
-        msg = exc_obj.description
-    return msg
+        return exc_obj.description
+    msg = getattr(detail, "text", None) or getattr(e, "message", None) \
+        or str(e)
+    first = str(msg).strip().split("\n")[0].strip()
+    return first or type(e).__name__
 
 
 async def evaluate(script, bindings=None):

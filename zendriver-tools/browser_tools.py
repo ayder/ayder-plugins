@@ -117,6 +117,10 @@ def _map_error(exc):
         return ToolError(str(exc), exc.category)
     if isinstance(exc, state.DeadlineExpired):
         return ToolError(state.deadline_message(exc), "execution")
+    if type(exc).__name__ == "ProtocolException":
+        # The first line only (review N2).
+        return ToolError(f"browser error: {actions._protocol_message(exc)}",
+                         "execution")
     if isinstance(exc, (chrome.ChromeError, zb.NavigationError,
                         zsettle.Navigated,
                         zb.StillShuttingDown, zb.ConfigMismatch)):

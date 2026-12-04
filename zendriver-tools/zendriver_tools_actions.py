@@ -28,11 +28,13 @@ import zendriver_tools_webmcp as zwebmcp
 
 class ActionError(Exception):
     """A failure with its final message: category "execution" (default) or
-    "validation"."""
+    "validation". `driver` marks one that came from a driver error, which
+    may be the first sign of a Chrome that stopped."""
 
-    def __init__(self, message, category="execution"):
+    def __init__(self, message, category="execution", driver=False):
         super().__init__(message)
         self.category = category
+        self.driver = driver
 
 
 async def check_selector(selector):
@@ -278,7 +280,8 @@ async def evaluate(script, bindings=None):
     except zeval.EvalFailed as e:
         raise ActionError(f"eval failed: {e}") from None
     except ProtocolException as e:
-        raise ActionError(f"eval failed: {_protocol_message(e)}") from None
+        raise ActionError(f"eval failed: {_protocol_message(e)}",
+                          driver=True) from None
     state.waiting(None)
     return json_text, notice
 

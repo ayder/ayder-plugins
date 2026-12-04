@@ -838,6 +838,30 @@ def _lost_browser():
     return handle.returncode if handle.poll() is not None else None
 
 
+# How long a driver error waits for Chrome's exit to show: a killed Chrome
+# drops its connection before its process can be seen to have exited.
+LOST_BROWSER_WAIT = 1.0
+
+
+async def _lost_browser_after(exc):
+    """_lost_browser() after a step failed with `exc`. A driver error (not
+    one of the runner's own messages) may be the first sign of a Chrome
+    that stopped, so it waits up to LOST_BROWSER_WAIT for the exit."""
+    code = _lost_browser()
+    own = isinstance(exc, (VariableError, v.ValidationError,
+                           state.DeadlineExpired, asyncio.TimeoutError)) or (
+        isinstance(exc, actions.ActionError) and not exc.driver)
+    if code is not None or state.browser is None or own:
+        return code
+    end = time.monotonic() + LOST_BROWSER_WAIT
+    while time.monotonic() < end:
+        await asyncio.sleep(0.05)
+        code = _lost_browser()
+        if code is not None:
+            return code
+    return None
+
+
 def _n(number):
     return int(number) if float(number).is_integer() else number
 
@@ -1063,7 +1087,7 @@ class Runner:
             raise
         except (state.DeadlineExpired, asyncio.TimeoutError,
                 _BrowserLost, Exception) as e:
-            code = _lost_browser()
+            code = await _lost_browser_after(e)
             if code is not None:
                 raise await self._browser_failed(step, path, code) from None
             if not isinstance(e, (state.DeadlineExpired,

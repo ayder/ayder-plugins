@@ -653,7 +653,7 @@ def test_a_lost_browser_ends_a_continue_loop(fixture_server, pctx):
     assert LOST.fullmatch(partial["error"]["message"]), partial["error"]
     assert partial["error"]["url"] is None
     # Never counted as failing iterations.
-    assert partial["errors"] == []
+    assert partial["errors"] == [], json.dumps(partial["errors"])
     got = partial["vars"]["got"]
     assert got and got[:3] == [0, 1, 2]
 

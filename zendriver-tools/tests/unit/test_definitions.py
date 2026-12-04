@@ -19,15 +19,16 @@ SUPPORTED_PARAMS = {
     "browser_open": {"url", "profile", "headless", "console", "webmcp",
                      "device", "timeout_seconds"},
     "browser_navigate": {"url", "timeout_seconds"},
-    "browser_read": {"selector", "max_chars", "timeout_seconds"},
+    "browser_read": {"selector", "max_chars", "timeout_seconds", "save_to"},
     "browser_click": {"selector", "timeout_seconds"},
     "browser_type": {"selector", "value", "timeout_seconds"},
-    "browser_eval": {"script", "max_chars", "timeout_seconds"},
+    "browser_eval": {"script", "max_chars", "timeout_seconds", "save_to",
+                     "save_in_project"},
     "browser_console": {"clear", "capture"},
     "browser_close": set(),
-    "browser_webmcp_list": {"max_chars", "timeout_seconds"},
+    "browser_webmcp_list": {"max_chars", "timeout_seconds", "save_to"},
     "browser_webmcp_call": {"name", "arguments", "frame_id", "max_chars",
-                            "timeout_seconds"},
+                            "timeout_seconds", "save_to", "save_in_project"},
 }
 
 REQUIRED = {
@@ -84,3 +85,23 @@ def test_ranges_in_schemas():
     for name in ("browser_read", "browser_eval"):
         m = defs[name].parameters["properties"]["max_chars"]
         assert m["minimum"] == 1 and m["maximum"] == 100000
+
+
+def test_save_to_is_never_a_path_parameter():
+    """D34: ayder would resolve a path parameter against the project root;
+    the tools resolve save_to themselves, inside the scratch directory."""
+    for td in bd.TOOL_DEFINITIONS:
+        assert "save_to" not in td.path_parameters, td.name
+        assert "save_in_project" not in td.path_parameters, td.name
+
+
+def test_save_parameters_schema():
+    defs = {td.name: td for td in bd.TOOL_DEFINITIONS}
+    for name in ("browser_read", "browser_eval", "browser_webmcp_list",
+                 "browser_webmcp_call"):
+        p = defs[name].parameters["properties"]["save_to"]
+        assert p["type"] == "string"
+        assert "untrusted" in p["description"].lower()
+    for name in ("browser_eval", "browser_webmcp_call"):
+        p = defs[name].parameters["properties"]["save_in_project"]
+        assert p["type"] == "boolean" and p["default"] is False

@@ -14,12 +14,14 @@ from ayder_cli.core.result import ToolError, ToolSuccess
 
 import zendriver_tools_browser as zb
 import zendriver_tools_chrome as chrome
+import zendriver_tools_files as zf
 import zendriver_tools_process as process
 import zendriver_tools_profiles as profiles
 import zendriver_tools_state as state
 import zendriver_tools_validation as v
 import zendriver_tools_webmcp as zwebmcp
-from zendriver_tools_format import format_eval, format_read, untrusted_line
+from zendriver_tools_format import (format_eval, format_read, format_saved,
+                                    untrusted_line)
 
 
 def page_line(url, title):
@@ -36,6 +38,35 @@ def _err(exc):
     return ToolError(str(exc), "validation")
 
 
+# Raised by argument checks that run before any browser work.
+_INVALID = (v.ValidationError, zf.SaveRefused)
+
+
+def _save_path(save_to, project_ctx, save_in_project=False):
+    """Resolve save_to before the browser works (spec §3.1, H5): a refused
+    path raises zf.SaveRefused and nothing runs. None without save_to."""
+    if save_in_project is not False:
+        v.check_bool(save_in_project, "save_in_project")
+    if save_to is None:
+        return None
+    return zf.resolve_save_path(save_to, project_ctx, save_in_project)
+
+
+def _deliver(fmt, url, payload, max_chars, save_path):
+    """The tool's output for a payload: written to save_path when given,
+    otherwise fmt (format_eval or format_read) under max_chars. A write that
+    fails after the call returns the payload under max_chars with the error,
+    so the result of a call that ran is never lost."""
+    if save_path is None:
+        return fmt(url, payload, max_chars)
+    try:
+        chars, nbytes = zf.write_new(save_path, payload)
+    except OSError as e:
+        note = f"[Not saved to {save_path}: {e.strerror or e}.]"
+        return fmt(url, payload, max_chars, note=note)
+    return format_saved(url, payload, save_path, chars, nbytes)
+
+
 def _missing_driver(exc):
     return (isinstance(exc, ModuleNotFoundError)
             and (exc.name or "").split(".")[0] == "zendriver")
@@ -44,7 +75,8 @@ def _missing_driver(exc):
 def _map_error(exc):
     if _missing_driver(exc):
         return ToolError(MISSING_DRIVER, "execution")
-    if isinstance(exc, (v.ValidationError, profiles.ProfileError)):
+    if isinstance(exc, (v.ValidationError, zf.SaveRefused,
+                        profiles.ProfileError)):
         return ToolError(str(exc), "validation")
     if isinstance(exc, state.DeadlineExpired):
         return ToolError(f"browser call exceeded its deadline: {exc}", "execution")
@@ -102,14 +134,17 @@ def browser_navigate(url=None, timeout_seconds=30):
     return ToolSuccess(page_line(final_url, title))
 
 
-def browser_read(selector=None, max_chars=20000, timeout_seconds=30):
+def browser_read(selector=None, max_chars=20000, timeout_seconds=30,
+                 save_to=None, project_ctx=None):
     try:
         v.check_timeout(timeout_seconds)
         v.check_max_chars(max_chars)
         if selector is not None:
             v.require_str(selector, "selector")
         v.require_browser(state.browser is not None)
-    except v.ValidationError as e:
+        # Read permission: the scratch directory only (U3).
+        save_path = _save_path(save_to, project_ctx)
+    except _INVALID as e:
         return _err(e)
     import json
 
@@ -142,7 +177,7 @@ def browser_read(selector=None, max_chars=20000, timeout_seconds=30):
         text, url = state.run_call(work, timeout_s=timeout_seconds)
     except Exception as e:
         return _map_error(e)
-    return ToolSuccess(format_read(url, text, max_chars))
+    return ToolSuccess(_deliver(format_read, url, text, max_chars, save_path))
 
 
 def browser_click(selector=None, timeout_seconds=30):
@@ -281,13 +316,15 @@ def browser_type(selector=None, value=None, timeout_seconds=30):
     return ToolSuccess(f"{selector} | {length} characters typed")
 
 
-def browser_eval(script=None, max_chars=20000, timeout_seconds=30):
+def browser_eval(script=None, max_chars=20000, timeout_seconds=30,
+                 save_to=None, save_in_project=False, project_ctx=None):
     try:
         v.require_str(script, "script")
         v.check_timeout(timeout_seconds)
         v.check_max_chars(max_chars)
         v.require_browser(state.browser is not None)
-    except v.ValidationError as e:
+        save_path = _save_path(save_to, project_ctx, save_in_project)
+    except _INVALID as e:
         return _err(e)
     from zendriver.core.connection import ProtocolException
 
@@ -311,7 +348,8 @@ def browser_eval(script=None, max_chars=20000, timeout_seconds=30):
         return ToolError(f"eval failed: {msg}", "execution")
     except Exception as e:
         return _map_error(e)
-    return ToolSuccess(format_eval(url, json_text, max_chars))
+    return ToolSuccess(_deliver(format_eval, url, json_text, max_chars,
+                                save_path))
 
 
 async def _current_url(ctx):
@@ -404,12 +442,15 @@ def _webmcp_tool_json(t, fid, frame, origin):
     return obj
 
 
-def browser_webmcp_list(max_chars=20000, timeout_seconds=30):
+def browser_webmcp_list(max_chars=20000, timeout_seconds=30, save_to=None,
+                        project_ctx=None):
     try:
         v.check_max_chars(max_chars)
         v.check_timeout(timeout_seconds)
         v.require_browser(state.browser is not None)
-    except v.ValidationError as e:
+        # Read permission: the scratch directory only (U3).
+        save_path = _save_path(save_to, project_ctx)
+    except _INVALID as e:
         return _err(e)
     if state.webmcp_setting is False:
         return ToolError(WEBMCP_OFF, "execution")
@@ -449,11 +490,12 @@ def browser_webmcp_list(max_chars=20000, timeout_seconds=30):
             f"WebMCP is not available on this page (Chrome {res[1]}).",
             "execution")
     _, url, tools = res
-    if not tools:
+    if not tools and save_path is None:
         return ToolSuccess(untrusted_line(url)
                            + "\nNo WebMCP tools are registered on this page.")
-    return ToolSuccess(format_eval(
-        url, json.dumps(tools, ensure_ascii=False), max_chars))
+    return ToolSuccess(_deliver(
+        format_eval, url, json.dumps(tools, ensure_ascii=False), max_chars,
+        save_path))
 
 
 def _webmcp_error_message(ev):
@@ -466,7 +508,8 @@ def _webmcp_error_message(ev):
 
 
 def browser_webmcp_call(name, arguments=None, frame_id=None, max_chars=20000,
-                        timeout_seconds=30):
+                        timeout_seconds=30, save_to=None, save_in_project=False,
+                        project_ctx=None):
     if arguments is None:
         arguments = {}
     try:
@@ -478,7 +521,8 @@ def browser_webmcp_call(name, arguments=None, frame_id=None, max_chars=20000,
         v.check_max_chars(max_chars)
         v.check_timeout(timeout_seconds)
         v.require_browser(state.browser is not None)
-    except v.ValidationError as e:
+        save_path = _save_path(save_to, project_ctx, save_in_project)
+    except _INVALID as e:
         return _err(e)
     if state.webmcp_setting is False:
         return ToolError(WEBMCP_OFF, "execution")
@@ -562,8 +606,9 @@ def browser_webmcp_call(name, arguments=None, frame_id=None, max_chars=20000,
             f"Frames: {res[1]}.", "execution")
     _, ev, url = res
     if ev.status == "Completed":
-        return ToolSuccess(format_eval(
-            url, json.dumps(ev.output, ensure_ascii=False), max_chars))
+        return ToolSuccess(_deliver(
+            format_eval, url, json.dumps(ev.output, ensure_ascii=False),
+            max_chars, save_path))
     if ev.status == "Error":
         return ToolError(
             f"WebMCP tool '{name}' failed: {_webmcp_error_message(ev)}",

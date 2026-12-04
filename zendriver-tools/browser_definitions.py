@@ -35,6 +35,33 @@ _OPEN_PROMPT = (
 )
 
 
+_SAVE_TO_SCRATCH = {
+    "type": "string",
+    "description": "Write the result to this new file instead of returning "
+                   "it, for results you keep or that are large: a relative "
+                   "path inside the session scratch directory, such as "
+                   "bim/products.json. Never overwrites. Returns the path, the "
+                   "size and a short preview. The file holds untrusted page "
+                   "data; read it with the file tools, and copy it into the "
+                   "project with them if needed.",
+}
+_SAVE_TO = {
+    "type": "string",
+    "description": "Write the result to this new file instead of returning "
+                   "it, for results you keep or that are large: a relative "
+                   "path inside the session scratch directory, or inside the "
+                   "project with save_in_project, such as bim/products.json. "
+                   "Never overwrites. Returns the path, the size and a short "
+                   "preview. The file holds untrusted page data.",
+}
+_SAVE_IN_PROJECT = {
+    "type": "boolean",
+    "description": "Resolve save_to inside the project root instead of the "
+                   "session scratch directory (default false).",
+    "default": False,
+}
+
+
 def _params(properties: dict, required: list) -> dict:
     return {"type": "object", "properties": properties, "required": required}
 
@@ -143,6 +170,7 @@ TOOL_DEFINITIONS: Tuple[ToolDefinition, ...] = (
                                             "Omit for the whole page."},
                 "max_chars": _MAX_CHARS,
                 "timeout_seconds": _TIMEOUT,
+                "save_to": _SAVE_TO_SCRATCH,
             },
             [],
         ),
@@ -208,6 +236,8 @@ TOOL_DEFINITIONS: Tuple[ToolDefinition, ...] = (
                            "description": "JavaScript expression to evaluate."},
                 "max_chars": _MAX_CHARS,
                 "timeout_seconds": _TIMEOUT,
+                "save_to": _SAVE_TO,
+                "save_in_project": _SAVE_IN_PROJECT,
             },
             ["script"],
         ),
@@ -271,6 +301,7 @@ TOOL_DEFINITIONS: Tuple[ToolDefinition, ...] = (
             {
                 "max_chars": _MAX_CHARS,
                 "timeout_seconds": _TIMEOUT,
+                "save_to": _SAVE_TO_SCRATCH,
             },
             [],
         ),
@@ -311,6 +342,8 @@ TOOL_DEFINITIONS: Tuple[ToolDefinition, ...] = (
                                             "frame's tool wins."},
                 "max_chars": _MAX_CHARS,
                 "timeout_seconds": _TIMEOUT,
+                "save_to": _SAVE_TO,
+                "save_in_project": _SAVE_IN_PROJECT,
             },
             ["name"],
         ),

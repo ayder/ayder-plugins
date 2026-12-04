@@ -1,0 +1,14 @@
+<!doctype html>
+<html>
+<head><title>Native lazy</title>
+<style>section { height: 900px; } img { display: block; width: 100px; height: 100px; }</style>
+</head>
+<body>
+<script>
+for (let i = 0; i < 12; i++)
+  document.write(`<section><p>N ${i}</p><img loading="lazy" src="/img.png?native=${i}"></section>`);
+</script>
+<!-- A lazy image with no rendered box never starts loading. -->
+<div id="hidden" style="display:none"><img loading="lazy" src="/img.png?hidden=1"></div>
+</body>
+</html>

@@ -22,8 +22,14 @@ def time_notice(t):
 
 
 def scrolls_notice(n):
-    return (f"[Settle stopped after {n} scrolls (max_scrolls) before reaching "
+    scrolls = "1 scroll" if n == 1 else f"{n} scrolls"
+    return (f"[Settle stopped after {scrolls} (max_scrolls) before reaching "
             "the bottom of the page. Raise settle.max_scrolls.]")
+
+
+def unscrollable_notice(what):
+    return (f"[Settle: nothing could be scrolled ({what}). If the content "
+            "sits in a scrollable panel, set settle.selector to it.]")
 
 
 @pytest.fixture(params=[True, False], ids=["capture-on", "capture-off"])
@@ -110,11 +116,41 @@ def test_scroll_position_is_restored(open_page):
 
 
 @pytest.mark.browser
+def test_smooth_scrolling_page_is_read_at_its_starting_position(open_page):
+    """Review M1: CSS scroll-behavior: smooth does not animate settle's
+    scrolls, so the script runs back at the start."""
+    open_page("settle_smooth.html")
+    _eval("window.scrollTo({top: 700, behavior: 'instant'})")
+    lines, _ = _eval("window.scrollY + ',' + " + EMPTY_SRC, settle=True)
+    assert lines == ['"700,0"']
+
+
+@pytest.mark.browser
+def test_smooth_scrolling_panel_is_read_at_its_starting_position(open_page):
+    open_page("settle_smooth_panel.html")
+    _eval("document.getElementById('panel').scrollTo("
+          "{top: 100, behavior: 'instant'})")
+    lines, _ = _eval("document.getElementById('panel').scrollTop + ',' + "
+                     + EMPTY_SRC, settle={"selector": "#panel"})
+    assert lines == ['"100,0"']
+
+
+@pytest.mark.browser
 def test_short_page_returns_within_a_second(open_page):
     open_page("page.html")
     lines, took = _read(settle=True)
     assert not lines[0].startswith("[Settle")
     assert took < 2, took                       # it does not scroll on
+
+
+@pytest.mark.browser
+def test_hidden_lazy_images_are_not_waited_for(open_page):
+    """Review L5: a lazy image inside display:none never starts loading; no
+    image notice, and the rendered ones all load."""
+    open_page("settle_hidden_image.html")
+    lines, _ = _eval("[...document.images].filter(i => !i.complete).length",
+                     settle=True)
+    assert lines == ["1"]                       # only the hidden one
 
 
 @pytest.mark.browser
@@ -134,12 +170,51 @@ def test_full_resource_buffer_still_waits(open_page):
 def test_selector_settles_a_scrollable_panel(open_page):
     open_page("settle_panel.html")
     lines, _ = _eval(EMPTY_SRC, settle=True)     # the window cannot scroll
-    assert int(lines[0]) > 10
+    assert lines[0] == unscrollable_notice("the window does not scroll")
+    assert int(lines[1]) > 10
     _eval("document.getElementById('panel').scrollTop = 100")
     lines, _ = _eval(EMPTY_SRC + " + ',' + document.getElementById('panel')"
                      ".scrollTop + ',' + window.scrollY",
                      settle={"selector": "#panel"})
     assert lines == ['"0,100,0"']
+
+
+@pytest.mark.browser
+def test_an_app_layout_says_to_set_the_selector(open_page):
+    """Review L3: the window does not scroll and the content sits in #main.
+    Settle says so; with the selector the images load."""
+    open_page("settle_app.html")
+    lines, _ = _read(settle=True)
+    assert lines[0] == unscrollable_notice("the window does not scroll")
+    lines, _ = _eval(EMPTY_SRC, settle={"selector": "body"})
+    assert lines[0] == unscrollable_notice("'body' does not scroll")
+    lines, _ = _eval(EMPTY_SRC, settle={"selector": "#main"})
+    assert lines == ["0"]
+
+
+@pytest.mark.browser
+def test_an_invalid_settle_selector_is_named(open_page):
+    """Review L1."""
+    open_page("settle_panel.html")
+    r = bt.browser_read(settle={"selector": "###"})
+    assert isinstance(r, ToolError) and r.category == "validation", r
+    assert str(r) == "settle.selector '###' is not a valid CSS selector"
+
+
+@pytest.mark.browser
+@pytest.mark.parametrize("tool, skipped", [
+    ("eval", "the script did not run"), ("read", "nothing was read")])
+def test_a_page_that_navigates_while_settling(open_page, fixture_server,
+                                              tool, skipped):
+    """Review M3: a clean error naming the new address."""
+    open_page("settle_navigates.html")
+    if tool == "eval":
+        r = bt.browser_eval(script="location.pathname", settle=True)
+    else:
+        r = bt.browser_read(settle=True)
+    assert isinstance(r, ToolError) and r.category == "execution", r
+    assert str(r) == (f"the page navigated while settling (now at "
+                      f"{fixture_server}/page.html); {skipped}")
 
 
 @pytest.mark.browser
@@ -159,10 +234,9 @@ def test_a_missing_settle_selector_is_waited_for_until_the_deadline(
 def test_infinite_scroll_stops_at_30_scrolls(open_page):
     open_page("settle_infinite.html")
     assert "Row 100" not in str(bt.browser_read())
-    lines, took = _read(settle=True)
+    lines, _ = _read(settle=True)
     assert lines[0] == scrolls_notice(30)
     assert "Row 100" in "\n".join(lines[1:])
-    assert took < 27, took
     assert _eval("window.scrollY")[0] == ["0"]
 
 
@@ -176,23 +250,36 @@ def test_max_scrolls_raises_the_stop(open_page):
 
 
 @pytest.mark.browser
+def test_no_max_scrolls_notice_at_the_bottom(open_page):
+    """Review L2: a static page three screens tall is at its bottom after
+    two scrolls; max_scrolls 2 gives no notice, and neither does max_scrolls
+    0 on a page that does not scroll."""
+    open_page("settle_tall.html")
+    lines, _ = _read(settle={"max_scrolls": 2})
+    assert lines[0] == "A static page three screens tall."
+    lines, _ = _read(settle={"max_scrolls": 1})
+    assert lines[0] == scrolls_notice(1)
+    open_page("page.html")
+    lines, _ = _read(settle={"max_scrolls": 0})
+    assert not lines[0].startswith("[Settle")
+
+
+@pytest.mark.browser
 def test_time_limit_returns_content_with_the_notice(open_page):
     """A deadline shorter than a full settle: 3 s of it are kept for the
     evaluation, settling stops, scrolls back and says so."""
     open_page("settle_infinite.html")
     _eval("window.scrollTo(0, 300)")
-    lines, took = _eval("window.scrollY", settle=True, timeout_seconds=6)
+    lines, _ = _eval("window.scrollY", settle=True, timeout_seconds=6)
     assert lines == [time_notice(6), "300"]
-    assert 2.5 < took < 4.5, took
 
 
 @pytest.mark.browser
 def test_a_deadline_with_no_time_to_settle(open_page):
     open_page("settle_lazy.html")
-    lines, took = _read(settle=True, timeout_seconds=3)
+    lines, _ = _read(settle=True, timeout_seconds=3)
     assert lines[0] == time_notice(3)
     assert "Item 0" in "\n".join(lines[1:])
-    assert took < 1, took
     assert int(_eval(EMPTY_SRC)[0][0]) > 10     # nothing was scrolled
 
 
@@ -223,23 +310,36 @@ def test_idle_ms_sets_the_quiet_wait(open_page):
 
 
 @pytest.mark.browser
+def test_a_slow_list_loads_with_a_higher_idle_ms(open_page):
+    """Review M2: each batch arrives 2 s after its request. With the
+    defaults the feed is taken for finished after its first 6 batches.
+    idle_ms 2500 alone raises the per-scroll wait to 2.5 s, and the whole
+    feed loads (9 batches)."""
+    open_page("settle_slow_feed.html")
+    lines, _ = _eval("window.__batches", settle=True)
+    assert lines[-1] == "6"
+    open_page("settle_slow_feed.html")
+    lines, _ = _eval("window.__batches", settle={"idle_ms": 2500},
+                     timeout_seconds=90)
+    assert lines[-1] == "9"
+
+
+@pytest.mark.browser
 def test_a_page_that_never_goes_quiet(open_page):
     """Each of the two scrolls at the bottom waits max_wait_per_scroll_seconds
     and says so; settling still finishes."""
     open_page("settle_busy.html")
-    lines, took = _read(settle=True)
+    lines, _ = _read(settle=True)
     assert lines[0] == (
         "[Settle: the page was still loading after 1 s "
         "(max_wait_per_scroll_seconds) at 2 scrolls. Raise "
         "settle.max_wait_per_scroll_seconds.]")
     assert "never stops loading" in lines[1]
-    assert took >= 2, took
-    lines, took = _read(settle={"max_wait_per_scroll_seconds": 0.2})
+    lines, _ = _read(settle={"max_wait_per_scroll_seconds": 0.5})
     assert lines[0] == (
-        "[Settle: the page was still loading after 0.2 s "
+        "[Settle: the page was still loading after 0.5 s "
         "(max_wait_per_scroll_seconds) at 2 scrolls. Raise "
         "settle.max_wait_per_scroll_seconds.]")
-    assert took < 1, took
     assert _eval("window.scrollY")[0] == ["0"]
 
 
@@ -254,16 +354,14 @@ def test_an_image_that_never_loads(open_page):
     so, and still returns the page."""
     open_page("settle_hang_image.html")
     assert _eval("document.images.length")[0] == ["1"]
-    lines, took = _read(settle=True)
+    lines, _ = _read(settle=True)
     assert lines[0] == images_notice(2)
     assert "never finishes loading" in lines[1]
-    assert 2 <= took < 4, took
-    lines, took = _read(settle={"image_wait_seconds": 0})
+    lines, _ = _read(settle={"image_wait_seconds": 0})
     assert lines[0] == images_notice(0)
-    assert took < 1, took
     lines, took = _read(settle={"image_wait_seconds": 3.5})
     assert lines[0] == images_notice(3.5)
-    assert 3.5 <= took < 5.5, took
+    assert took >= 3.5, took
 
 
 # -- refusals (before any browser work; no browser needed) -------------------

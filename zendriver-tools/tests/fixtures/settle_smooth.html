@@ -1,0 +1,23 @@
+<!doctype html>
+<html>
+<head><title>Smooth lazy images</title>
+<style>html { scroll-behavior: smooth; } section { height: 400px; } img { display: block; width: 100px; height: 100px; }</style>
+</head>
+<body>
+<h1>Lazy images</h1>
+<script>
+// 24 sections of 400 px, each with an image whose src is set from data-src
+// when it scrolls into view.
+for (let i = 0; i < 24; i++)
+  document.write(`<section><p>Item ${i}</p><img data-src="/img.png?lazy=${i}" alt="item ${i}"></section>`);
+</script>
+<p id="end">The end</p>
+<script>
+const io = new IntersectionObserver((entries) => {
+  for (const e of entries) if (e.isIntersecting) {
+    e.target.src = e.target.dataset.src; io.unobserve(e.target); }
+});
+document.querySelectorAll("img[data-src]").forEach((i) => io.observe(i));
+</script>
+</body>
+</html>

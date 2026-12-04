@@ -105,6 +105,7 @@ def _map_error(exc):
     if isinstance(exc, state.DeadlineExpired):
         return ToolError(state.deadline_message(exc), "execution")
     if isinstance(exc, (chrome.ChromeError, zb.NavigationError,
+                        zsettle.Navigated,
                         zb.StillShuttingDown, zb.ConfigMismatch)):
         return ToolError(str(exc), "execution")
     return ToolError(f"browser error: {exc}", "execution")
@@ -202,7 +203,8 @@ def browser_read(selector=None, max_chars=20000, timeout_seconds=30,
         notices = []
         if settle_options is not None:
             notices = await zsettle.settle(state.tab, cdp, settle_options,
-                                           ctx.deadline, timeout_seconds)
+                                           ctx.deadline, timeout_seconds,
+                                           skipped="nothing was read")
         # Fetch the URL first: no driver call may run after the retry loop,
         # and the URL does not change during a read.
         url = await state.tab.evaluate("location.href")

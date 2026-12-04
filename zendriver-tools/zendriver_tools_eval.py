@@ -25,22 +25,18 @@ Mechanism, proved by the step 1.1 probes:
   object id and is converted by its type.
 - Release: the kept object is released after serialising.
 
-The wraps put the agent's line 1 on the wrapped text's 0-based line 1, so a
-CDP line number is the agent's 1-based line and a column needs +1.
+The agent's script starts on each wrapper's first line (D45), so a 0-based
+CDP line number + 1 is the agent's line; on that first line the column is
+corrected by the wrapper's prefix. No script name is added, so page stack
+traces show <anonymous>, as for the DevTools console.
 
 zendriver is not imported here: the cdp module is passed in, and the module
 imports nothing from ayder_cli.
 """
 import json
-import re
 
 NO_VALUE = ("[The script's last statement has no value; end it with an "
             "expression to return one.]")
-
-# Names the evaluated script in stack traces; its frames are renumbered to
-# the agent's lines (the wrap's first line is not the agent's).
-SOURCE_URL = "browser_eval"
-_FRAME = re.compile(re.escape(SOURCE_URL) + r":(\d+):(\d+)")
 
 # Awaits the kept value, then returns [kind, text]: "json" with the
 # JSON.stringify text, "text" with a descriptive JSON string for a top-level
@@ -110,35 +106,40 @@ class EvalFailed(Exception):
 def _description(exc):
     obj = getattr(exc, "exception", None)
     if obj is not None and getattr(obj, "description", None):
-        text = obj.description
-    else:
-        text = exc.text or "unknown error"
-    return _FRAME.sub(
-        lambda m: f"{SOURCE_URL}:{int(m.group(1)) - 1}:{m.group(2)}", text)
+        return obj.description
+    return exc.text or "unknown error"
 
 
-def _syntax_error(exc, form):
+def _syntax_error(exc, form, prefix):
     """`SyntaxError (read as <form>, line L, column C): <message>`, with the
-    line and column in the agent's script."""
+    line and column in the agent's script. The script starts on the
+    wrapper's first line, after `prefix`."""
     msg = _description(exc).split("\n")[0]
     if msg.startswith("SyntaxError: "):
         msg = msg[len("SyntaxError: "):]
+    column = exc.column_number + 1
+    if exc.line_number == 0:
+        column -= len(prefix)
     return EvalFailed(
-        f"SyntaxError (read as {form}, line {exc.line_number}, "
-        f"column {exc.column_number + 1}): {msg}")
+        f"SyntaxError (read as {form}, line {exc.line_number + 1}, "
+        f"column {column}): {msg}")
 
 
 def _is_parse_error(exc):
     """A parse error is a SyntaxError with no stack trace that carries its
-    position in the wrapped source, whose first line is the wrap's own, so
-    its line is at least 1. A SyntaxError raised while the script runs is
-    not one: with capture on it has a stack trace, and without one (Chrome
-    attaches stack traces only while the Runtime domain is enabled, and a
-    rejection made in native code never has one) REPL mode reports it at
-    line 0, column 0 (advice 2, F1)."""
+    position in the wrapped source. That position is never line 0, column
+    0: the wrapper's opening bracket is there. A SyntaxError raised while
+    the script runs is not one: with capture on it has a stack trace, and
+    without one (Chrome attaches stack traces only while the Runtime domain
+    is enabled, and a rejection made in native code never has one) REPL
+    mode reports it at line 0, column 0 (advice 2, F1)."""
     obj = getattr(exc, "exception", None)
     return (obj is not None and obj.class_name == "SyntaxError"
-            and exc.stack_trace is None and exc.line_number >= 1)
+            and exc.stack_trace is None
+            and (exc.line_number, exc.column_number) != (0, 0))
+
+
+_CHECK = "void "
 
 
 async def _compiles(tab, cdp, source):
@@ -146,7 +147,7 @@ async def _compiles(tab, cdp, source):
     details: a SyntaxError with its position, or an EvalError when code
     would run outside the arrow."""
     _ro, exc = await tab.send(cdp.runtime.evaluate(
-        expression="void " + source, throw_on_side_effect=True,
+        expression=_CHECK + source, throw_on_side_effect=True,
         allow_unsafe_eval_blocked_by_csp=True))
     return exc
 
@@ -166,19 +167,25 @@ def _primitive(ro):
 async def evaluate(tab, cdp, script):
     """Evaluate the agent's script once. Returns (json_text, notice), where
     notice is None or NO_VALUE. Raises EvalFailed."""
+    # The script starts on each wrapper's first line, so its line numbers
+    # are the agent's; no script name is added (D45: a name in page stack
+    # traces is an automation marker).
+    expr_arrow = "(async () => ("
     if script.lstrip().startswith("{") and await _compiles(
-            tab, cdp, "(async () => (\n" + script + "\n))") is None:
-        form, source = "an expression", "(\n" + script + "\n)"
+            tab, cdp, expr_arrow + script + "\n))") is None:
+        form, prefix = "an expression", "("
+        source = prefix + script + "\n)"
     else:
-        exc = await _compiles(tab, cdp, "(async () => {\n" + script + "\n})")
+        arrow = "(async () => {"
+        exc = await _compiles(tab, cdp, arrow + script + "\n})")
         if exc is not None:
             if _is_parse_error(exc):
-                raise _syntax_error(exc, "statements")
+                raise _syntax_error(exc, "statements", _CHECK + arrow)
             raise EvalFailed(
                 "SyntaxError (read as statements): a closing bracket ends the "
                 "script early; nothing ran")
-        form, source = "statements", "{\n" + script + "\n}"
-    source += "\n//# sourceURL=" + SOURCE_URL
+        form, prefix = "statements", "{"
+        source = prefix + script + "\n}"
     ro, exc = await tab.send(cdp.runtime.evaluate(
         expression=source, repl_mode=True, await_promise=True,
         user_gesture=True, allow_unsafe_eval_blocked_by_csp=True))
@@ -186,7 +193,7 @@ async def evaluate(tab, cdp, script):
         if ro is not None and ro.object_id is not None:
             await _release(tab, cdp, ro.object_id)
         if _is_parse_error(exc):
-            raise _syntax_error(exc, form)   # e.g. a top-level return
+            raise _syntax_error(exc, form, prefix)   # e.g. a top-level return
         raise EvalFailed(_description(exc))
     if ro.object_id is None:
         return _primitive(ro)

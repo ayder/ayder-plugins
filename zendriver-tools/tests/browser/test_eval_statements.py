@@ -189,8 +189,27 @@ def test_runtime_errors_are_never_read_as_syntax_errors(page, script, start):
 
 
 def test_runtime_error_stack_names_the_agents_line(page):
+    """D45: the agent's script starts on the wrapper's first line, so the
+    stack's line numbers are the agent's, with no script name."""
     msg = _fails("const a = 1;\nthrow new Error('boom')")
-    assert "browser_eval:2:" in msg, msg
+    assert "<anonymous>:2:7" in msg, msg          # column of `new Error`
+    # On line 1 the wrapper's opening bracket comes first, so a stack's
+    # column there is one higher than in the agent's text (review M1).
+    msg = _fails("throw new Error('first')")
+    assert "<anonymous>:1:8" in msg, msg
+    assert "browser_eval" not in msg
+
+
+def test_a_page_function_sees_no_plugin_name_in_its_stack(page):
+    """Review M1 (D45): a named script is an automation marker that any
+    page function the agent calls could read from new Error().stack."""
+    _js("window.who = function who() { return new Error().stack; }")
+    stack = json.loads(_ok("who()"))
+    assert "at who" in stack or "at window.who" in stack, stack
+    for marker in ("browser_eval", "sourceURL", "zendriver", "ayder"):
+        assert marker not in stack, stack
+    stack = json.loads(_ok("const s = who();\ns"))
+    assert "browser_eval" not in stack, stack
 
 
 def test_script_ending_in_a_line_comment(page):

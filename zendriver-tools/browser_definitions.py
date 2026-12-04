@@ -382,6 +382,7 @@ TOOL_DEFINITIONS: Tuple[ToolDefinition, ...] = (
                                            "unchanged and only read. Turning it on "
                                            "recovers what the current page has "
                                            "logged; turning it off clears the buffer."},
+                "timeout_seconds": _TIMEOUT,
             },
             [],
         ),
@@ -396,7 +397,7 @@ TOOL_DEFINITIONS: Tuple[ToolDefinition, ...] = (
             "Stop the browser. Deletes a throwaway profile; a persistent "
             "profile is kept for later reuse."
         ),
-        parameters=_params({}, []),
+        parameters=_params({"timeout_seconds": _TIMEOUT}, []),
         func_ref="browser_tools:browser_close",
         tags=("browser",),
         permission="w",

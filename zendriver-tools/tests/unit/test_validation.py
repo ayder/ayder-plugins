@@ -72,3 +72,12 @@ def test_timeout_has_no_upper_limit(t):
     """Spec §2.1: any integer of 1 or more; 1.1.x capped it at 120."""
     import zendriver_tools_validation as v
     v.check_timeout(t)
+
+
+@pytest.mark.parametrize("t", [0, -1, "30", True])
+def test_console_and_close_timeouts_are_validated(t):
+    from ayder_cli.core.result import ToolError
+    for call in (lambda: bt.browser_console(timeout_seconds=t),
+                 lambda: bt.browser_close(timeout_seconds=t)):
+        r = call()
+        assert isinstance(r, ToolError) and "timeout_seconds" in str(r)

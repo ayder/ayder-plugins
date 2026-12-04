@@ -29,12 +29,14 @@ def test_every_tool_accepts_a_timeout_above_the_old_cap(fixture_server):
               bt.browser_press(key="a", timeout_seconds=300),
               bt.browser_eval(script="1", timeout_seconds=300)):
         assert isinstance(r, ToolSuccess), r
+    assert isinstance(bt.browser_console(timeout_seconds=300), ToolSuccess)
     assert isinstance(bt.browser_navigate(
         url=fixture_server + "/webmcp_main.html"), ToolSuccess)
     assert isinstance(bt.browser_webmcp_list(timeout_seconds=300), ToolSuccess)
     assert isinstance(bt.browser_webmcp_call(
         name="echo", arguments={"text": "a"}, timeout_seconds=300),
         ToolSuccess)
+    assert isinstance(bt.browser_close(timeout_seconds=300), ToolSuccess)
 
 
 def test_a_page_that_never_loads(fixture_server):

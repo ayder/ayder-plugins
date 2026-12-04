@@ -473,11 +473,13 @@ def browser_eval(script=None, max_chars=20000, timeout_seconds=30,
 
     async def work(ctx):
         from zendriver import cdp
-        return await zeval.evaluate(state.tab, cdp, script)
+        json_text, notice = await zeval.evaluate(state.tab, cdp, script)
+        # The URL read shares the call's deadline (timeout_seconds).
+        return json_text, notice, await state.tab.evaluate("location.href")
 
     try:
-        json_text, notice = state.run_call(work, timeout_s=timeout_seconds)
-        url = state.run_call(_current_url, timeout_s=10, limit=None)
+        json_text, notice, url = state.run_call(work,
+                                                timeout_s=timeout_seconds)
     except zeval.EvalFailed as e:
         return ToolError(f"eval failed: {e}", "execution")
     except ProtocolException as e:
@@ -495,12 +497,9 @@ def browser_eval(script=None, max_chars=20000, timeout_seconds=30,
                                 preview_chars=preview_chars))
 
 
-async def _current_url(ctx):
-    return await state.tab.evaluate("location.href")
-
-
-def browser_console(clear=True, capture=None):
+def browser_console(clear=True, capture=None, timeout_seconds=30):
     try:
+        v.check_timeout(timeout_seconds)
         v.check_bool(clear, "clear")
         if capture is not None:
             v.check_bool(capture, "capture")
@@ -527,8 +526,8 @@ def browser_console(clear=True, capture=None):
         return entries, url, state.console_capture
 
     try:
-        entries, url, capture_state = state.run_call(work, timeout_s=30,
-                                                     limit=None)
+        entries, url, capture_state = state.run_call(
+            work, timeout_s=timeout_seconds)
     except Exception as e:
         return _map_error(e)
     lines = [f"[{level}] {text}" for level, text in entries]
@@ -539,8 +538,9 @@ def browser_console(clear=True, capture=None):
     return ToolSuccess(untrusted_line(url) + body)
 
 
-def browser_close():
+def browser_close(timeout_seconds=30):
     try:
+        v.check_timeout(timeout_seconds)
         v.require_browser(state.browser is not None)
     except v.ValidationError as e:
         return _err(e)
@@ -556,7 +556,7 @@ def browser_close():
         return True
 
     try:
-        state.run_call(work, timeout_s=30, limit=None)
+        state.run_call(work, timeout_s=timeout_seconds)
     except Exception as e:
         return _map_error(e)
     return ToolSuccess("browser closed")

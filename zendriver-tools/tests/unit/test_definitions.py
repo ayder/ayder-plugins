@@ -30,8 +30,8 @@ SUPPORTED_PARAMS = {
                       "timeout_seconds", "navigation_start_seconds"},
     "browser_eval": {"script", "max_chars", "timeout_seconds", "save_to",
                      "save_in_project", "overwrite", "preview_chars"},
-    "browser_console": {"clear", "capture"},
-    "browser_close": set(),
+    "browser_console": {"clear", "capture", "timeout_seconds"},
+    "browser_close": {"timeout_seconds"},
     "browser_webmcp_list": {"max_chars", "timeout_seconds", "save_to",
                             "overwrite", "preview_chars"},
     "browser_webmcp_call": {"name", "arguments", "frame_id", "max_chars",
@@ -89,7 +89,9 @@ def test_ranges_in_schemas():
     defs = {td.name: td for td in bd.TOOL_DEFINITIONS}
     for name in ("browser_open", "browser_navigate", "browser_read",
                  "browser_click",
-                 "browser_type", "browser_press", "browser_eval"):
+                 "browser_type", "browser_press", "browser_eval",
+                 "browser_console", "browser_close", "browser_webmcp_list",
+                 "browser_webmcp_call"):
         t = defs[name].parameters["properties"]["timeout_seconds"]
         assert t["minimum"] == 1 and "maximum" not in t   # spec §2.1
         assert t["default"] == 30

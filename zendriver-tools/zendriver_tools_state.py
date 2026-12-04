@@ -335,6 +335,10 @@ class CallCtx:
             return False
         end = time.monotonic() + TAB_CLOSE_WAIT
         while self.tab_closed is None and time.monotonic() < end:
+            # A Chrome that exited reports no closed tab: stop waiting as
+            # soon as its exit shows (phase 4 re-check N2).
+            if browser is None or browser_exit_code() is not None:
+                return False
             await asyncio.sleep(0.05)
         return self.tab_closed is not None
 

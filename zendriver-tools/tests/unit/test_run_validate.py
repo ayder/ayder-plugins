@@ -25,8 +25,10 @@ def test_one_error_lists_every_problem_with_path_and_name():
             {"click": "a", "goto": "https://example.com/"}]},
     ]})
     assert lines == [
-        'steps[1] (extract-products): unknown action "waitfor"',
-        'steps[2].steps[0] (inner): unknown action "clik"',
+        'steps[1] (extract-products): unknown action "waitfor"; did you '
+        'mean wait_for?',
+        'steps[2].steps[0] (inner): unknown action "clik"; did you mean '
+        'click?',
         "steps[2].steps[1]: two or more actions in one step: click, goto",
     ]
 
@@ -150,22 +152,6 @@ def test_if_and_repeat_count_as_nesting():
         "steps[0].then[0].repeat[0].then[0]: nesting is 4 levels")
 
 
-def test_as_collisions():
-    lines = _problems({"steps": [
-        {"as": "page", "eval": "1"},
-        {"for_each": [1], "as": "page", "steps": [{"sleep": 0}]},
-        {"for_each": [1], "as": "x", "steps": [
-            {"as": "title", "eval": "document.title"}]},
-        {"as": "title", "eval": "2"},
-    ]})
-    assert lines == [
-        'steps[1]: as "page" names this loop\'s item and another step\'s '
-        'result; use another name',
-        'steps[2].steps[0]: as "title" is used both inside and outside a '
-        'loop; use another name',
-    ]
-
-
 def test_run_variable_in_eval_text_points_to_vars():
     lines = _problems({"steps": [
         {"as": "plan", "eval": "1"},
@@ -173,7 +159,7 @@ def test_run_variable_in_eval_text_points_to_vars():
     ]})
     assert lines == [
         "steps[1] (uses): eval: ${plan…} is text substitution; use vars.plan "
-        "inside eval scripts"]
+        "inside eval scripts, or rename the script's own variable"]
 
 
 def test_template_literals_in_eval_are_left_alone():
@@ -239,57 +225,6 @@ def test_every_step_kind_is_accepted():
     ]})
 
 
-def test_then_and_else_of_one_if_may_share_a_name():
-    _ok({"steps": [
-        {"if": "true",
-         "then": [{"as": "price", "read": ".sale"}],
-         "else": [{"if": "false",
-                   "then": [{"as": "price", "read": ".regular"}],
-                   "else": [{"as": "price", "eval": "null"}]}]}],
-        "result": "price"})
-
-
-def test_one_name_set_by_two_steps_is_refused():
-    lines = _problems({"steps": [
-        {"as": "title", "eval": "1"},
-        {"if": "true", "then": [{"as": "title", "eval": "2"}]},
-        {"for_each": [1], "as": "n", "steps": [
-            {"as": "row", "eval": "1"},
-            {"if": "true", "then": [{"as": "row", "eval": "2"}],
-             "else": [{"sleep": 0}]}]},
-    ]})
-    shared = ("set by two steps; give each its own name (one name may be "
-              "shared only by the then and else of one if)")
-    assert lines == [f'steps[1].then[0]: as "title" is {shared}',
-                     f'steps[2].steps[1].then[0]: as "row" is {shared}']
-
-
-def test_one_name_in_two_loops_or_two_items_is_refused():
-    lines = _problems({"steps": [
-        {"for_each": [1], "as": "n", "steps": [{"as": "row", "eval": "1"}]},
-        {"repeat": [{"as": "row", "eval": "2"}], "until": "true"},
-        {"for_each": [1], "as": "n", "steps": [{"sleep": 0}]},
-    ]})
-    assert lines == [
-        'steps[2]: as "n" names the items of two loops; use another name',
-        'steps[1].repeat[0]: as "row" is used in two different loops; use '
-        'another name']
-
-
-def test_names_read_through_placeholders_must_exist():
-    lines = _problems({"steps": [
-        {"as": "plan", "eval": "1"},
-        {"for_each": "plans.selected", "as": "c", "steps": [
-            {"goto": "${c.url}"},
-            {"webmcp_call": "search", "arguments": {"q": ["${querry}"]}}]},
-    ]})
-    assert lines == [
-        'steps[1]: for_each "plans.selected": plans is not the as name of '
-        'any step or loop',
-        "steps[1].steps[1]: arguments: ${querry}: querry is not the as name "
-        "of any step or loop"]
-
-
 def test_a_loop_item_cannot_be_the_result():
     assert _problems({"steps": [
         {"for_each": [1], "as": "n", "steps": [{"sleep": 0}]}],
@@ -318,3 +253,122 @@ def test_the_runner_imports_nothing_from_ayder():
     out = subprocess.run([sys.executable, "-c", code], cwd=plugin,
                          capture_output=True, text=True, timeout=60)
     assert out.stdout.strip() == "ok", out.stderr
+
+
+# -- naming rules (D46, D47) ---------------------------------------------------
+
+def test_a_name_set_again_within_its_home_is_allowed():
+    """D47: twice at the top level, twice in one loop body, in then and
+    else, and in an if and later outside it; the last value counts."""
+    _ok({"steps": [
+        {"as": "title", "eval": "1"},
+        {"as": "title", "eval": "2"},
+        {"if": "true",
+         "then": [{"as": "price", "read": ".sale"}],
+         "else": [{"if": "false",
+                   "then": [{"as": "price", "read": ".regular"}],
+                   "else": [{"as": "price", "eval": "null"}]}]},
+        {"as": "price", "eval": "3"},
+        {"for_each": [1, 2], "as": "n", "steps": [
+            {"as": "row", "eval": "1"},
+            {"if": "true", "then": [{"as": "row", "eval": "2"}]},
+            {"as": "row", "eval": "3"}]}],
+        "result": "price"})
+
+
+def test_sibling_loops_may_share_an_item_name():
+    _ok({"steps": [
+        {"for_each": [1], "as": "n", "steps": [{"sleep": 0}]},
+        {"for_each": [2], "as": "n", "steps": [{"goto": "https://a/${n}"}]}]})
+
+
+def test_a_name_in_two_homes_is_refused():
+    lines = _problems({"steps": [
+        {"as": "title", "eval": "1"},
+        {"for_each": [1], "as": "a", "steps": [
+            {"as": "title", "eval": "2"},
+            {"as": "row", "eval": "1"},
+            {"repeat": [{"as": "row", "eval": "2"}], "until": "true"}]},
+        {"for_each": [1], "as": "b", "steps": [{"as": "cell", "eval": "1"}]},
+        {"for_each": [1], "as": "c", "steps": [{"as": "cell", "eval": "2"}]},
+    ]})
+    assert lines == [
+        'steps[1].steps[0]: as "title" is used both inside and outside a '
+        'loop; use another name',
+        'steps[1].steps[2].repeat[0]: as "row" is used in two different '
+        'loops; use another name',
+        'steps[3].steps[0]: as "cell" is used in two different loops; use '
+        'another name']
+
+
+def test_item_names_may_not_collide():
+    lines = _problems({"steps": [
+        {"as": "page", "eval": "1"},
+        {"for_each": [1], "as": "page", "steps": [{"sleep": 0}]},
+        {"for_each": [1], "as": "n", "steps": [
+            {"if": "true", "then": [
+                {"for_each": [1], "as": "n", "steps": [{"sleep": 0}]}]}]},
+    ]})
+    assert lines == [
+        'steps[1]: as "page" names this loop\'s item and another step\'s '
+        'result; use another name',
+        'steps[2].steps[0].then[0]: as "n" names the item of a loop inside a '
+        'loop with the same item name; use another name']
+
+
+# -- known names (D47, M1) -----------------------------------------------------
+
+def test_names_read_must_be_set_by_some_step_or_an_enclosing_loop():
+    lines = _problems({"steps": [
+        {"as": "plan", "eval": "1"},
+        {"for_each": "plans.selected", "as": "c", "steps": [
+            {"goto": "${c.url}"},
+            {"for_each": "c.links", "as": "link", "steps": [
+                {"click": "a[href='${link}']"}]},
+            {"webmcp_call": "search", "arguments": {"q": ["${querry}"]}}]},
+        {"goto": "${c.url}"},
+        {"screenshot": "shots/${shot}.png"},
+        {"settle": {"selector": "#${panel}"}},
+        {"for_each": ["${plan.first}", {"u": "${nope}"}], "as": "x",
+         "steps": [{"sleep": 0}]},
+    ]})
+    assert lines == [
+        'steps[1]: for_each "plans.selected": plans is not the as name of '
+        'any step or loop',
+        "steps[1].steps[2]: arguments: ${querry}: querry is not the as name "
+        "of any step or loop",
+        "steps[2]: goto: ${c.url}: c is the item of a loop that does not "
+        "contain this step",
+        "steps[3]: screenshot: ${shot}: shot is not the as name of any step "
+        "or loop",
+        "steps[4]: settle.selector: ${panel}: panel is not the as name of any "
+        "step or loop",
+        "steps[5]: for_each: ${nope}: nope is not the as name of any step or "
+        "loop"]
+
+
+def test_a_literal_placeholder_is_written_with_two_dollars():
+    """D47, L2: $${ is a literal ${, never a variable."""
+    _ok({"steps": [{"type": "#q", "value": "echo $${HOME dir} $${x}"}]})
+
+
+# -- every problem in one error (D47, L3, L4) ----------------------------------
+
+def test_steps_below_too_deep_nesting_are_still_checked():
+    lines = _problems({"steps": [_nest(4, {"as": "deep", "clik": "a"})],
+                       "result": "deep"})
+    assert lines == [
+        'steps[0].steps[0].steps[0].steps[0]: nesting is 4 levels; '
+        'max_nesting is 3. Set "max_nesting" at the top of the script to '
+        'allow more.',
+        'steps[0].steps[0].steps[0].steps[0].steps[0]: unknown action '
+        '"clik"; did you mean click?']
+
+
+def test_an_unknown_key_names_the_closest_key():
+    assert _problems({"steps": [{"waitfor": ".x", "timeout": 5}]}) == [
+        'steps[0]: unknown action "waitfor"; did you mean wait_for?',
+        'steps[0]: unknown key "timeout"; did you mean timeout_seconds?']
+    assert _problems({"steps": [{"click": "a", "timeout": 5}]}) == [
+        'steps[0]: unknown key "timeout" for click; did you mean '
+        'timeout_seconds?']

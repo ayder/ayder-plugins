@@ -176,3 +176,10 @@ def test_repeat_collects_like_for_each():
         v.end_iteration(frame)
     v.exit_loop(frame)
     assert v.output() == {"page": [0, 1, 2]}
+
+
+def test_two_dollars_write_a_literal_placeholder():
+    """D47, L2."""
+    v = _vars([{"as": "q", "eval": "1"}])
+    v.set("q", "x")
+    assert v.substitute("echo $${HOME} ${q} $${q}") == "echo ${HOME} x ${q}"

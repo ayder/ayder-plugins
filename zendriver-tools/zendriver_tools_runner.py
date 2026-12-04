@@ -973,7 +973,9 @@ class Runner:
             await self._steps(self.script["steps"], "steps")
         except StepFailed as e:
             error = e.error
-        end = state.acting() if state.browser is not None else None
+        # The current tab, not the call's: after a close the call's tab is
+        # the closed one (phase 5 review L1).
+        end = state.current() if state.browser is not None else None
         if end is not None and end.id != self.start_id:
             # The agent's next call acts there (advice-4 B).
             self.ended_in = end.id
@@ -1323,6 +1325,17 @@ class Runner:
                      and int(t.id[1:]) > self.mark]
             if found:
                 return max(found, key=lambda t: int(t.id[1:]))
+            gone = [i for i, opener in state.closed.items()
+                    if opener is not None and opener == here.tab.target_id
+                    and int(i[1:]) > self.mark]
+            if gone:
+                # A popup that came and went: waiting longer cannot help
+                # (phase 5 review L2).
+                last = max(gone, key=lambda i: int(i[1:]))
+                raise actions.ActionError(
+                    f'switch_tab "newest": tab {last}, opened from {here.id}, '
+                    f"closed before the run could switch to it. "
+                    f"{self._open_tabs()}")
             now = time.monotonic()
             if now >= deadline - 0.05:
                 if deadline >= began + own - 0.5:
@@ -1348,9 +1361,13 @@ class Runner:
                     f"run started, is closed. {self._open_tabs()}")
             return ts
         if base.opener is None:
+            # The run came from no other tab: it is already where it came
+            # from, which counts as success (D52; phase 5 review L3).
+            if state.tabs.get(base.id) is base:
+                return base
             raise actions.ActionError(
-                f'switch_tab "opener": tab {base.id} was not opened by '
-                f"another tab. {self._open_tabs()}")
+                f'switch_tab "opener": tab {base.id}, where the run is, is '
+                f"closed. {self._open_tabs()}")
         ts = next((t for t in state.tabs.values()
                    if t.tab.target_id == base.opener), None)
         if ts is None:
@@ -1369,22 +1386,32 @@ class Runner:
                 f"switch_tab {raw} is {target!r}, not \"newest\", "
                 '"opener" or a tab id such as "t3"')
         call = state.current_call
-        if target == "newest":
+        if target == "newest" and call is not None:
             # It waits on the run's tab, so a close of that tab fails it
             # (D50).
-            if call is not None:
-                call.loose = False
-            ts = await self._newest(step, deadline)
-        elif target == "opener":
-            ts = self._opener()
-        else:
-            ts = state.tabs.get(target)
-            if ts is None:
+            call.loose = False
+        while True:
+            if target == "newest":
+                ts = await self._newest(step, deadline)
+            elif target == "opener":
+                ts = self._opener()
+            else:
+                ts = state.tabs.get(target)
+                if ts is None:
+                    raise actions.ActionError(
+                        f"switch_tab: no open tab has the id {target!r}. "
+                        f"{self._open_tabs()}")
+            # A tab the page just opened may still be being set up (plan
+            # 5.9).
+            await zb.adoptions()
+            if state.tabs.get(ts.id) is ts:
+                break
+            # It closed during that wait (phase 5 review M1): "newest" looks
+            # again, and fails at once naming it if no other tab came.
+            if target != "newest":
                 raise actions.ActionError(
-                    f"switch_tab: no open tab has the id {target!r}. "
-                    f"{self._open_tabs()}")
-        # A tab the page just opened may still be being set up (plan 5.9).
-        await zb.adoptions()
+                    f"switch_tab: tab {ts.id} closed before the run could "
+                    f"switch to it. {self._open_tabs()}")
         state.waiting(None)
         state.make_current(ts)
         self._remember()

@@ -56,6 +56,11 @@ class DeadlineExpired(Exception):
         self.limit = None
 
 
+class NotOpen(Exception):
+    """make_current was given a tab that is not open (phase 5 review M1):
+    a guard, so the current tab always exists."""
+
+
 class TabClosed(Exception):
     """The tab a call acts on closed during the call (D50). `now` is the
     current tab's id afterwards, None when it was the last tab and the
@@ -156,6 +161,9 @@ class TabState:
 console_max_entries = CONSOLE_MAX_ENTRIES
 
 tabs = {}               # tab id ("t1", …) -> TabState, in opening order
+# Tabs that closed: id -> the target id of the tab that opened it, or None
+# (browser_run's switch_tab "newest" tells a popup that came and went).
+closed = {}
 current_id = None       # the id of the tab every tool acts on
 _next_tab = 1           # ids are never reused within a browser's lifetime
 
@@ -202,8 +210,12 @@ def acting():
 
 def make_current(ts):
     """Make ts the current tab on purpose (a new tab, switch_to, a close):
-    the running call acts on it from here on."""
+    the running call acts on it from here on. A tab that is not open is
+    refused, so the current tab always exists (phase 5 review M1)."""
     global current_id
+    if tabs.get(ts.id) is not ts:
+        raise NotOpen(f"tab {ts.id} is not open; the open tabs are "
+                      f"{', '.join(tabs) or 'none'}")
     current_id = ts.id
     if current_call is not None and current_call.pins:
         current_call.ts = ts
@@ -227,6 +239,7 @@ def remove_tab(ts, by_itself=False):
     closed tab was not current or none remain."""
     global current_id
     tabs.pop(ts.id, None)
+    closed[ts.id] = ts.opener
     if current_id != ts.id:
         return None
     opener = next((t for t in tabs.values() if ts.opener is not None
@@ -251,6 +264,7 @@ def _forget_tabs():
     global current_id, _next_tab, console_max_entries, tab_notice
     tab_notice = None
     tabs.clear()
+    closed.clear()
     current_id = None
     _next_tab = 1
     console_max_entries = CONSOLE_MAX_ENTRIES

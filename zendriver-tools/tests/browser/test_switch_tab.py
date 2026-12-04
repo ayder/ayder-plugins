@@ -2,6 +2,7 @@
 real Chrome."""
 
 import json
+import time
 
 import pytest
 
@@ -125,6 +126,56 @@ def test_newest_with_no_popup_fails_at_its_timeout(fixture_server,
                f"{base}/tabs_signin.html (current).")
     assert _saved(tmp_path)["error"]["message"] == message
     assert _saved(tmp_path)["error"]["tab"] == "t1"
+
+
+def test_newest_after_a_popup_that_came_and_went_fails_at_once(
+        fixture_server, tmp_path):
+    """Phase 5 review L2: a tab did open from t1 and closed again before
+    the step, so waiting longer cannot help; the step says so at once
+    instead of waiting its timeout."""
+    base = _open(fixture_server)
+    t0 = time.monotonic()
+    r = _run({"steps": [{"click": "#blink"},
+                        {"sleep": 2},
+                        {"switch_tab": "newest", "timeout_seconds": 20}]},
+             tmp_path, save_to="run.json")
+    assert isinstance(r, ToolError)
+    assert time.monotonic() - t0 < 10
+    assert _saved(tmp_path)["error"]["message"] == (
+        'switch_tab "newest": tab t2, opened from t1, closed before the run '
+        f"could switch to it. The open tabs: t1 {base}/tabs_signin.html "
+        "(current).")
+
+
+def test_a_run_whose_popup_closed_does_not_say_it_ended_there(
+        fixture_server, tmp_path):
+    """Phase 5 review L1: the popup the run switched into closes itself
+    after a script step, so the run stops (D50) with t1 current. The output
+    names no closed tab as the one the run ended in."""
+    _open(fixture_server, -1)
+    r = _run({"steps": [{"click": "#sign-in"},
+                        {"switch_tab": "newest"},
+                        {"eval": "window.close(); 1"},
+                        {"eval": "document.title"}]}, tmp_path)
+    assert isinstance(r, ToolError)
+    # Which step meets the close depends on when Chrome reports it.
+    assert "the current tab is now t1" in str(r)
+    assert "[The run ended in tab" not in str(r)
+    assert _value("document.title") == "Sign-in Opener"
+
+
+def test_opener_from_where_the_run_came_from_stays_there(fixture_server,
+                                                          tmp_path):
+    """Phase 5 review L3, D52: already being in the tab the run came from
+    is success, the second time too, as a loop whose body ends with
+    "opener" needs when an iteration did not switch."""
+    _open(fixture_server)
+    out = _out(_run({"steps": [{"switch_tab": "opener", "as": "first"},
+                               {"switch_tab": "opener", "as": "second"},
+                               {"eval": "document.title", "as": "title"}]},
+                    tmp_path))
+    assert out["vars"] == {"first": "t1", "second": "t1",
+                           "title": "Sign-in Opener"}
 
 
 @pytest.mark.parametrize("target, message", [

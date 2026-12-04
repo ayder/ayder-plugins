@@ -488,9 +488,20 @@ TOOL_DEFINITIONS: Tuple[ToolDefinition, ...] = (
         name="browser_close",
         description=(
             "Stop the browser. Deletes a throwaway profile; a persistent "
-            "profile is kept for later reuse."
+            "profile is kept for later reuse. With tab, close only that tab: "
+            "if it was the current tab, the open tab with the lowest id "
+            "becomes current; closing the last tab stops the browser."
         ),
-        parameters=_params({"timeout_seconds": _TIMEOUT}, []),
+        parameters=_params(
+            {
+                "tab": {"type": "string",
+                        "description": "A tab id from browser_tabs, such as "
+                                       "t2: close that tab only. Omit to "
+                                       "stop the browser."},
+                "timeout_seconds": _TIMEOUT,
+            },
+            [],
+        ),
         func_ref="browser_tools:browser_close",
         tags=("browser",),
         permission="w",

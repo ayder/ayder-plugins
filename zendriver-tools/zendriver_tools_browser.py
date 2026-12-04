@@ -622,6 +622,32 @@ async def sync_tabs():
     return pages
 
 
+async def stop_browser(deadline):
+    """Stop the browser as browser_close does: one executor worker owns the
+    shutdown (close_worker); a throwaway profile is deleted."""
+    await asyncio.get_running_loop().run_in_executor(
+        None, close_worker, state.browser, state.handle, state.profile_dir,
+        state.profile_kind == "throwaway", deadline)
+
+
+async def close_tab(ts, deadline):
+    """Close one tab (spec §8.1). If it is the last tab, the browser is
+    closed. Otherwise the tab's target is closed; if it was current, the
+    remaining tab with the lowest id becomes current and is brought to the
+    front. Returns the new current TabState, or None when the browser
+    closed."""
+    from zendriver import cdp
+    if list(state.tabs) == [ts.id]:
+        await stop_browser(deadline)
+        return None
+    await state.browser.connection.send(
+        cdp.target.close_target(ts.tab.target_id))
+    now = state.remove_tab(ts)
+    if now is not None:
+        await activate(now)
+    return state.current()
+
+
 async def new_tab_work(ctx, url, profile=None, headless=None, console=None,
                        webmcp=None, device=None):
     """browser_open(new_tab=true) on a running browser: create a tab on

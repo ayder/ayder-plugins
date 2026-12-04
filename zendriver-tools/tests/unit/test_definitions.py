@@ -34,7 +34,7 @@ SUPPORTED_PARAMS = {
                      "save_in_project", "overwrite", "preview_chars",
                      "settle"},
     "browser_console": {"clear", "capture", "timeout_seconds"},
-    "browser_close": {"timeout_seconds"},
+    "browser_close": {"tab", "timeout_seconds"},
     "browser_webmcp_list": {"max_chars", "timeout_seconds", "save_to",
                             "overwrite", "preview_chars"},
     "browser_webmcp_call": {"name", "arguments", "frame_id", "max_chars",

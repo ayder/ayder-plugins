@@ -148,3 +148,66 @@ def test_browser_tabs_needs_a_browser():
     r = bt.browser_tabs()
     assert isinstance(r, ToolError)
     assert str(r) == "No browser is running. Call browser_open first."
+
+
+# -- browser_close(tab) (plan 4.6) ---------------------------------------------
+
+def _three_tabs(base, console=None):
+    _ok(bt.browser_open(url=f"{base}/page.html", console=console))
+    _ok(bt.browser_open(url=f"{base}/search.html", new_tab=True))
+    _ok(bt.browser_open(url=f"{base}/nav.html", new_tab=True))
+
+
+@pytest.mark.parametrize("console", [None, False])
+def test_closing_the_current_tab_picks_the_lowest_id(fixture_server, console):
+    base = fixture_server
+    _three_tabs(base, console)
+    _ok(bt.browser_tabs(switch_to="t2"))
+    assert _ok(bt.browser_close(tab="t2")) == (
+        "tab t2 closed; the current tab is t1")
+    assert _ok(bt.browser_tabs()).split("\n")[1:] == [
+        f"* t1 | {base}/page.html | Fixture Page",
+        f"t3 | {base}/nav.html | Nav Page"]
+    assert _value("[location.pathname, document.visibilityState]") == [
+        "/page.html", "visible"]
+    # Ids are never reused.
+    r = bt.browser_open(url=f"{base}/search.html", new_tab=True)
+    assert _tab_line(r).startswith("t4 | ")
+
+
+def test_closing_another_tab_leaves_the_current_one(fixture_server):
+    base = fixture_server
+    _three_tabs(base)
+    assert _ok(bt.browser_close(tab="t1")) == (
+        "tab t1 closed; the current tab is t3")
+    assert _ok(bt.browser_tabs()).split("\n")[1:] == [
+        f"t2 | {base}/search.html | Search Box",
+        f"* t3 | {base}/nav.html | Nav Page"]
+    assert _value("[location.pathname, document.visibilityState]") == [
+        "/nav.html", "visible"]
+
+
+def test_closing_the_last_tab_closes_the_browser(fixture_server):
+    _ok(bt.browser_open(url=fixture_server + "/page.html"))
+    directory = state.profile_dir
+    assert _ok(bt.browser_close(tab="t1")) == (
+        "tab t1 closed; it was the last tab, so the browser is closed")
+    assert state.browser is None and not directory.exists()
+    assert str(bt.browser_read()) == (
+        "No browser is running. Call browser_open first.")
+
+
+def test_browser_close_without_a_tab_stops_the_browser(fixture_server):
+    _ok(bt.browser_open(url=fixture_server + "/page.html"))
+    _ok(bt.browser_open(url=fixture_server + "/search.html", new_tab=True))
+    directory = state.profile_dir
+    assert _ok(bt.browser_close()) == "browser closed"
+    assert state.browser is None and not directory.exists()
+
+
+def test_closing_an_unknown_tab_is_refused(fixture_server):
+    _ok(bt.browser_open(url=fixture_server + "/page.html"))
+    r = bt.browser_close(tab="t5")
+    assert isinstance(r, ToolError) and r.category == "validation"
+    assert str(r) == "no open tab has the id 't5'; the open tabs are t1"
+    assert state.browser is not None

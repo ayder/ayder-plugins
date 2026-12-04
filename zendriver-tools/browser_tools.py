@@ -503,9 +503,12 @@ def browser_tabs(switch_to=None, timeout_seconds=30):
     return ToolSuccess(zf.replace_surrogates("\n".join([TABS_HEADER] + rows)))
 
 
-def browser_close(timeout_seconds=30):
+def browser_close(tab=None, timeout_seconds=30):
+    """Stop the browser; with tab, close that tab only (spec §8.1)."""
     try:
         v.check_timeout(timeout_seconds)
+        if tab is not None:
+            v.require_str(tab, "tab")
         lost = _forget_lost_browser()
         if lost is not None:
             return ToolSuccess(f"browser closed (Chrome was no longer "
@@ -513,22 +516,28 @@ def browser_close(timeout_seconds=30):
         v.require_browser(state.browser is not None)
     except v.ValidationError as e:
         return _err(e)
-    import asyncio
 
     async def work(ctx):
-        b = state.browser
-        handle = state.handle
-        directory = state.profile_dir
-        throwaway = state.profile_kind == "throwaway"
-        await asyncio.get_running_loop().run_in_executor(
-            None, zb.close_worker, b, handle, directory, throwaway, ctx.deadline)
-        return True
+        if tab is None:
+            await zb.stop_browser(ctx.deadline)
+            return "browser closed"
+        await zb.sync_tabs()
+        ts = state.tabs.get(tab)
+        if ts is None:
+            raise v.ValidationError(
+                f"no open tab has the id {tab!r}; the open tabs are "
+                f"{', '.join(state.tabs)}")
+        now = await zb.close_tab(ts, ctx.deadline)
+        if now is None:
+            return (f"tab {tab} closed; it was the last tab, so the browser "
+                    "is closed")
+        return f"tab {tab} closed; the current tab is {now.id}"
 
     try:
-        state.run_call(work, timeout_s=timeout_seconds)
+        text = state.run_call(work, timeout_s=timeout_seconds)
     except Exception as e:
         return _map_error(e)
-    return ToolSuccess("browser closed")
+    return ToolSuccess(text)
 
 
 WEBMCP_OFF = actions.WEBMCP_OFF

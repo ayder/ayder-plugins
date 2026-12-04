@@ -234,6 +234,66 @@ TOOL_DEFINITIONS: Tuple[ToolDefinition, ...] = (
         safe_mode_blocked=True,
     ),
     ToolDefinition(
+        name="browser_press",
+        description=(
+            "Press one real key in the current page, as a user would: the "
+            "page sees a trusted key event. With a selector, the first "
+            "visible match is focused first (never clicked); without one, "
+            "the key goes to the element that has focus, such as the field "
+            "browser_type just filled. Use it for Escape in a dialog, Tab, "
+            "the arrow keys in a list or combobox, and editing shortcuts. "
+            "Enter submits forms and searches: on a signed-in profile ask "
+            "the user before submitting. Editing shortcuts run as in Chrome "
+            "on macOS, with Control or Meta for select-all (a), copy (c), "
+            "cut (x), paste (v), undo (z) and redo (Shift+z); Alt and Meta "
+            "with the arrows, Backspace and Delete move and delete by word "
+            "and line. Copy, cut and paste use the browser's clipboard, "
+            "which in a visible window or a signed-in profile is the user's "
+            "own: paste puts what the user copied into the page, and copy "
+            "and cut replace it. If the key opens a page, waits for it. "
+            "Returns the tab id, URL and title."
+        ),
+        parameters=_params(
+            {
+                "key": {"type": "string",
+                        "description": "A DOM KeyboardEvent.key name (Enter, "
+                                       "Escape, Tab, Backspace, ArrowDown, "
+                                       "Home, PageUp, Insert, F1-F24, "
+                                       "MediaPlayPause …), a code name "
+                                       "(KeyA, Digit1, Numpad5, NumpadEnter, "
+                                       "ShiftRight …), or one printable "
+                                       "character. Aliases: Esc, Return, "
+                                       "Del, Space, Up, Down, Left, Right."},
+                "selector": {"type": "string",
+                             "description": "CSS selector of the element to "
+                                            "focus first. Omit to press in "
+                                            "the focused element."},
+                "modifiers": {"type": "array",
+                              "items": {"type": "string",
+                                        "enum": ["Control", "Shift", "Alt",
+                                                 "Meta"]},
+                              "description": "Keys held during the press, such "
+                                             "as [\"Shift\"] with Tab. No "
+                                             "platform mapping: Control is "
+                                             "not turned into Meta on macOS."},
+                "commands": {"type": "array", "items": {"type": "string"},
+                             "description": "Chrome editing commands to run "
+                                            "with the key, such as "
+                                            "[\"selectAll\"] or "
+                                            "[\"deleteWordBackward\"]. They "
+                                            "replace the built-in shortcut "
+                                            "for this key; [] runs none. "
+                                            "Passed to Chrome unchecked."},
+                "timeout_seconds": _TIMEOUT,
+            },
+            ["key"],
+        ),
+        func_ref="browser_tools:browser_press",
+        tags=("browser",),
+        permission="x",
+        safe_mode_blocked=True,
+    ),
+    ToolDefinition(
         name="browser_eval",
         description=(
             "Run JavaScript once in the current page and return its result "

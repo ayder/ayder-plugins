@@ -359,6 +359,65 @@ def browser_type(selector=None, value=None, timeout_seconds=30, submit=False):
                        f"{state.current_tab_id()} | {url} | {title}")
 
 
+def browser_press(key=None, selector=None, modifiers=None, commands=None,
+                  timeout_seconds=30):
+    """Send one real key through Chrome (spec §8.3, F8, D38). With a
+    selector, the first visible match is focused (never clicked) first;
+    without one, the key goes to the element that has focus. The key down
+    carries the editing table's commands, or `commands` when given. Then
+    the navigation wait of §5.2."""
+    try:
+        k = zkeys.resolve_key(key)
+        mask = zkeys.modifier_mask(modifiers)
+        commands = zkeys.check_commands(commands)
+        if selector is not None:
+            v.require_str(selector, "selector")
+        v.check_timeout(timeout_seconds)
+        v.require_browser(state.browser is not None)
+    except (v.ValidationError, zkeys.InvalidKey) as e:
+        return _err(e)
+
+    focus = None
+    if selector is not None:
+        # Readiness: the first match with a rendered box; focus() it and
+        # report whether it took focus. Returns null while none is visible.
+        focus = ("(() => { for (const el of document.querySelectorAll("
+                 + json.dumps(selector) + ")) {"
+                 " if (el.getClientRects().length > 0) { el.focus();"
+                 " return document.activeElement === el ? 'focused'"
+                 " : 'not focusable'; } } return null; })()")
+
+    async def work(ctx):
+        import asyncio
+        from zendriver import cdp
+        if focus is not None:
+            while True:
+                if ctx.deadline - time.monotonic() <= 0:
+                    raise state.DeadlineExpired(
+                        f"selector {selector!r} not visible before the deadline")
+                outcome = await state.tab.evaluate(focus)
+                if outcome == "focused":
+                    break
+                if outcome == "not focusable":
+                    raise zb.NavigationError(
+                        f"selector {selector!r} matched an element that "
+                        "cannot take focus; the key was not sent")
+                await asyncio.sleep(0.1)
+
+        async def press():
+            await zkeys.dispatch(state.tab, cdp, k, mask, commands)
+
+        await zb.wait_after_action(state.tab, ctx.deadline, press)
+        return (await state.tab.evaluate("location.href"),
+                await state.tab.evaluate("document.title"))
+
+    try:
+        url, title = state.run_call(work, timeout_s=timeout_seconds)
+    except Exception as e:
+        return _map_error(e)
+    return ToolSuccess(page_line(url, title))
+
+
 def browser_eval(script=None, max_chars=20000, timeout_seconds=30,
                  save_to=None, save_in_project=False, project_ctx=None):
     try:

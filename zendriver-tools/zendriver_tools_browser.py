@@ -93,10 +93,16 @@ async def settle_replay(deadline):
 
 async def setup_tab(tab, capture):
     """Lifecycle events always; capture only when requested. Both armed BEFORE
-    the first navigation. Page/lifecycle are independent of capture (D-5)."""
+    the first navigation. Page/lifecycle are independent of capture (D-5).
+
+    Focus emulation always (spec §8.3, U7): without it a headless tab, or a
+    visible window that is not frontmost, has no page focus, so focus()
+    fires no focus or focusin event and a list that opens on focus stays
+    closed. It holds across navigations (step 1.1 probe)."""
     from zendriver import cdp
     await tab.send(cdp.page.enable())
     await tab.send(cdp.page.set_lifecycle_events_enabled(True))
+    await tab.send(cdp.emulation.set_focus_emulation_enabled(True))
     if capture:
         await enable_capture(tab, discard=True)
 

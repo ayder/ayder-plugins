@@ -1,0 +1,18 @@
+<!doctype html>
+<html>
+<head><title>Keys</title></head>
+<body>
+<input id="k" autocomplete="off">
+<script>
+// Records every keydown that reaches the page.
+window.__keys = [];
+document.addEventListener("keydown", function (e) {
+  window.__keys.push({key: e.key, code: e.code, keyCode: e.keyCode,
+                      location: e.location,
+                      trusted: e.isTrusted, shift: e.shiftKey,
+                      ctrl: e.ctrlKey, alt: e.altKey, meta: e.metaKey});
+  if (e.key === "F5" || e.key === "Backspace") e.preventDefault();
+}, true);
+</script>
+</body>
+</html>

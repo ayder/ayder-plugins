@@ -8,6 +8,7 @@ EXPECTED = {
     "browser_read": ("r", False),
     "browser_click": ("x", True),
     "browser_type": ("x", True),
+    "browser_press": ("x", True),
     "browser_eval": ("x", True),
     "browser_console": ("r", False),
     "browser_close": ("w", True),
@@ -22,6 +23,8 @@ SUPPORTED_PARAMS = {
     "browser_read": {"selector", "max_chars", "timeout_seconds", "save_to"},
     "browser_click": {"selector", "timeout_seconds"},
     "browser_type": {"selector", "value", "timeout_seconds", "submit"},
+    "browser_press": {"key", "selector", "modifiers", "commands",
+                      "timeout_seconds"},
     "browser_eval": {"script", "max_chars", "timeout_seconds", "save_to",
                      "save_in_project"},
     "browser_console": {"clear", "capture"},
@@ -37,6 +40,7 @@ REQUIRED = {
     "browser_read": [],
     "browser_click": ["selector"],
     "browser_type": ["selector", "value"],
+    "browser_press": ["key"],
     "browser_eval": ["script"],
     "browser_console": [],
     "browser_close": [],
@@ -79,7 +83,7 @@ def test_ranges_in_schemas():
     defs = {td.name: td for td in bd.TOOL_DEFINITIONS}
     for name in ("browser_open", "browser_navigate", "browser_read",
                  "browser_click",
-                 "browser_type", "browser_eval"):
+                 "browser_type", "browser_press", "browser_eval"):
         t = defs[name].parameters["properties"]["timeout_seconds"]
         assert t["minimum"] == 1 and t["maximum"] == 120
     for name in ("browser_read", "browser_eval"):

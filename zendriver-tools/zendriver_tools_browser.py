@@ -31,21 +31,31 @@ class ConfigMismatch(Exception):
     pass
 
 
-async def _on_console(event):
+# Event handlers take (event, connection), so zendriver passes the tab the
+# event came from, and each finds that tab's state (plan 4.1). Their names
+# are what settle_replay and settle_webmcp look for.
+
+async def _on_console(event, connection):
+    ts = state.tab_state(connection)
+    if ts is None:
+        return
     parts = []
     for arg in event.args or []:
         val = getattr(arg, "value", None)
         parts.append(str(val if val is not None else getattr(arg, "description", "")))
-    state.console_buffer.append((str(event.type_), " ".join(parts)))
+    ts.console_buffer.append((str(event.type_), " ".join(parts)))
 
 
-async def _on_exception(event):
+async def _on_exception(event, connection):
+    ts = state.tab_state(connection)
+    if ts is None:
+        return
     d = event.exception_details
     text = d.text or "uncaught exception"
     exc = getattr(d, "exception", None)
     if exc is not None and getattr(exc, "description", None):
         text = f"{text}: {exc.description}"
-    state.console_buffer.append(("exception", text))
+    ts.console_buffer.append(("exception", text))
 
 
 async def enable_capture(tab, *, discard):
@@ -68,7 +78,9 @@ async def disable_capture(tab):
     tab.remove_handlers(cdp.runtime.ConsoleAPICalled, _on_console)
     tab.remove_handlers(cdp.runtime.ExceptionThrown, _on_exception)
     await tab.send(cdp.runtime.disable())
-    state.console_buffer.clear()
+    ts = state.tab_state(tab)
+    if ts is not None:
+        ts.console_buffer.clear()
 
 
 async def settle_replay(deadline):
@@ -259,14 +271,20 @@ async def wait_after_action(tab, deadline, action,
             tab.remove_handlers(k, on_event)
 
 
-async def _on_tools_added(ev):
+async def _on_tools_added(ev, connection):
+    ts = state.tab_state(connection)
+    if ts is None:
+        return
     for t in ev.tools:
-        state.webmcp_tools[(str(t["frameId"]), t["name"])] = t
+        ts.webmcp_tools[(str(t["frameId"]), t["name"])] = t
 
 
-async def _on_tools_removed(ev):
+async def _on_tools_removed(ev, connection):
+    ts = state.tab_state(connection)
+    if ts is None:
+        return
     for t in ev.tools:
-        state.webmcp_tools.pop((str(t.frame_id), t.name), None)
+        ts.webmcp_tools.pop((str(t.frame_id), t.name), None)
 
 
 async def _on_tool_responded(ev):
@@ -277,20 +295,25 @@ async def _on_tool_responded(ev):
         state.webmcp_response_event.set()
 
 
-def _clear_webmcp_frame(fid):
-    for key in [k for k in state.webmcp_tools if k[0] == fid]:
-        del state.webmcp_tools[key]
+def _clear_webmcp_frame(tools, fid):
+    for key in [k for k in tools if k[0] == fid]:
+        del tools[key]
 
 
-async def _on_frame_navigated(ev):
+async def _on_frame_navigated(ev, connection):
+    ts = state.tab_state(connection)
+    if ts is None:
+        return
     if ev.frame.parent_id is None:
-        state.webmcp_tools.clear()   # main frame navigated: a new document
+        ts.webmcp_tools.clear()   # main frame navigated: a new document
     else:
-        _clear_webmcp_frame(str(ev.frame.id_))
+        _clear_webmcp_frame(ts.webmcp_tools, str(ev.frame.id_))
 
 
-async def _on_frame_detached(ev):
-    _clear_webmcp_frame(str(ev.frame_id))
+async def _on_frame_detached(ev, connection):
+    ts = state.tab_state(connection)
+    if ts is not None:
+        _clear_webmcp_frame(ts.webmcp_tools, str(ev.frame_id))
 
 
 async def setup_webmcp(tab):
@@ -558,7 +581,7 @@ async def navigate_work(ctx, url, profile=None, headless=None, console=None,
             await enable_capture(state.tab, discard=True)
         else:
             await disable_capture(state.tab)
-    state.console_capture = new_capture
+    state.current().console_capture = new_capture
     return await _navigate_current(ctx, url)
 
 
@@ -604,12 +627,11 @@ async def _launch(ctx, url, profile, headless, console, webmcp, device):
     state.profile_kind = kind
     state.headless_setting = h
     if console is not None:
-        state.console_capture = console
+        capture = console
         state.console_auto = False
     else:
-        state.console_capture = zconsole.default_capture_for(url)
+        capture = zconsole.default_capture_for(url)
         state.console_auto = True
-    state.console_buffer.clear()
     tab = None
     state.waiting("no tab appeared")
     while tab is None:
@@ -618,8 +640,9 @@ async def _launch(ctx, url, profile, headless, console, webmcp, device):
             if time.monotonic() >= ctx.deadline:
                 raise state.DeadlineExpired("no tab appeared")
             await asyncio.sleep(0.05)
-    state.tab = tab
-    await setup_tab(tab, state.console_capture)
+    ts = state.add_tab(tab, capture)
+    state.current_id = ts.id
+    await setup_tab(tab, capture)
     await setup_device(tab, state.device_setting)
     if state.webmcp_setting:
         await setup_webmcp(tab)

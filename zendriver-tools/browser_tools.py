@@ -443,7 +443,7 @@ def browser_console(clear=True, capture=None, timeout_seconds=30):
                     await zb.settle_replay(ctx.deadline)
                 else:
                     await zb.disable_capture(state.tab)
-                state.console_capture = capture
+                state.current().console_capture = capture
         entries = list(state.console_buffer)
         if clear:
             state.console_buffer.clear()

@@ -22,13 +22,9 @@ handle = None           # recorded Popen handle of the Chrome child we launched
 profile_dir = None      # active profile directory (Path)
 profile_kind = None     # "throwaway" | "persistent:<name>"
 headless_setting = None
-tab = None              # the single current tab (MVP)
-console_buffer = deque(maxlen=500)
 console_auto = True     # capture follows the URL host until an explicit value
-console_capture = False  # effective capture setting for the current tab
 webmcp_setting = None   # the webmcp value the browser was started with (D28)
 device_setting = None   # "desktop" or "mobile", fixed at browser start
-webmcp_tools = {}       # live per-frame registry: (frameId, name) -> Tool
 webmcp_responses = {}   # toolResponded buffered by invocationId (race, P-4)
 webmcp_response_event = None  # asyncio.Event signaled by the response handler
 
@@ -54,6 +50,80 @@ class DeadlineExpired(Exception):
 
 current_call = None     # the CallCtx holding the lock, if any
 
+CONSOLE_MAX_ENTRIES = 500
+
+
+class TabState:
+    """One tab (spec §8.1, plan 4.1): the zendriver tab, its console buffer
+    and capture setting, and its live WebMCP registry, keyed
+    (frameId, name)."""
+
+    def __init__(self, tab_id, tab, capture=False,
+                 max_entries=CONSOLE_MAX_ENTRIES):
+        self.id = tab_id
+        self.tab = tab
+        self.console_buffer = deque(maxlen=max_entries)
+        self.console_capture = capture
+        self.webmcp_tools = {}
+
+
+tabs = {}               # tab id ("t1", …) -> TabState, in opening order
+current_id = None       # the id of the tab every tool acts on
+_next_tab = 1           # ids are never reused within a browser's lifetime
+
+# Read-only views of the current tab's state, for code and tests that read
+# state.tab and the rest. Writes go through a TabState.
+_TAB_VIEWS = {
+    "tab": lambda ts: ts.tab,
+    "console_buffer": lambda ts: ts.console_buffer,
+    "console_capture": lambda ts: ts.console_capture,
+    "webmcp_tools": lambda ts: ts.webmcp_tools,
+}
+_NO_TAB = {"tab": None, "console_capture": False}
+
+
+def __getattr__(name):
+    view = _TAB_VIEWS.get(name)
+    if view is None:
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    ts = current()
+    if ts is None:
+        if name == "console_buffer":
+            return deque(maxlen=CONSOLE_MAX_ENTRIES)
+        if name == "webmcp_tools":
+            return {}
+        return _NO_TAB[name]
+    return view(ts)
+
+
+def current():
+    """The current tab's TabState, or None with no browser."""
+    return tabs.get(current_id)
+
+
+def add_tab(tab, capture=False):
+    """Register a tab under the next id; returns its TabState."""
+    global _next_tab
+    ts = TabState(f"t{_next_tab}", tab, capture)
+    _next_tab += 1
+    tabs[ts.id] = ts
+    return ts
+
+
+def tab_state(connection):
+    """The TabState whose zendriver tab is `connection`, or None."""
+    for ts in tabs.values():
+        if ts.tab is connection:
+            return ts
+    return None
+
+
+def _forget_tabs():
+    global current_id, _next_tab
+    tabs.clear()
+    current_id = None
+    _next_tab = 1
+
 
 def waiting(detail):
     """Record what the current call waits for (None once it is done), so
@@ -78,9 +148,9 @@ def deadline_message(exc):
 
 
 def current_tab_id():
-    """The acting tab's id for tool output. One tab until tabs arrive (phase
-    4); new output takes the id from here, never a literal (L7)."""
-    return "t1"
+    """The acting tab's id for tool output; output takes the id from here,
+    never a literal (L7)."""
+    return current_id
 
 
 def browser_exit_code():
@@ -96,21 +166,18 @@ def clear_browser():
     """Forget the browser and everything its start recorded: the next
     browser_open starts a fresh one. Called once its process is reaped, by
     the normal close and by the clean-up of a launch that failed."""
-    global browser, handle, profile_dir, profile_kind, headless_setting, tab
-    global console_auto, console_capture, webmcp_setting, device_setting
+    global browser, handle, profile_dir, profile_kind, headless_setting
+    global console_auto, webmcp_setting, device_setting
     global webmcp_response_event
     browser = None
     handle = None
     profile_dir = None
     profile_kind = None
     headless_setting = None
-    tab = None
-    console_buffer.clear()
+    _forget_tabs()
     console_auto = True
-    console_capture = False
     webmcp_setting = None
     device_setting = None
-    webmcp_tools.clear()
     webmcp_responses.clear()
     webmcp_response_event = None
 
@@ -290,10 +357,10 @@ atexit.register(_exit_handler)
 def reset_for_test():
     """Teardown helper: drain/stop/join/close the loop, then clear state."""
     global loop, _loop_thread, _lock, browser, handle, profile_dir
-    global profile_kind, headless_setting, tab, cleanup_pending, pending_reap
-    global cleanup_worker, console_auto, console_capture, webmcp_setting
+    global profile_kind, headless_setting, cleanup_pending, pending_reap
+    global cleanup_worker, console_auto, webmcp_setting
     global device_setting
-    global webmcp_tools, webmcp_responses, webmcp_response_event
+    global webmcp_responses, webmcp_response_event
     if loop is not None and _loop_thread is not None:
         async def _drain():
             tasks = [t for t in asyncio.all_tasks()
@@ -316,13 +383,10 @@ def reset_for_test():
     profile_dir = None
     profile_kind = None
     headless_setting = None
-    tab = None
-    console_buffer.clear()
+    _forget_tabs()
     console_auto = True
-    console_capture = False
     webmcp_setting = None
     device_setting = None
-    webmcp_tools = {}
     webmcp_responses = {}
     webmcp_response_event = None
     cleanup_pending = False

@@ -1,0 +1,239 @@
+"""F2 (spec §4.4, M8, U6, AC-5, AC-6): browser_run checks the whole script
+before anything runs, and reports every problem in one error, one line per
+problem with its step path and name."""
+import pytest
+
+import zendriver_tools_runner as zr
+
+
+def _problems(script):
+    with pytest.raises(zr.ScriptInvalid) as e:
+        zr.validate(script)
+    return str(e.value).split("\n")[1:]
+
+
+def _ok(script):
+    return zr.validate(script)
+
+
+def test_one_error_lists_every_problem_with_path_and_name():
+    lines = _problems({"steps": [
+        {"goto": "https://example.com/"},
+        {"name": "extract-products", "waitfor": ".product"},
+        {"for_each": [1, 2], "as": "n", "steps": [
+            {"name": "inner", "clik": "a"},
+            {"click": "a", "goto": "https://example.com/"}]},
+    ]})
+    assert lines == [
+        'steps[1] (extract-products): unknown action "waitfor"',
+        'steps[2].steps[0] (inner): unknown action "clik"',
+        "steps[2].steps[1]: two or more actions in one step: click, goto",
+    ]
+
+
+def test_the_header_counts_the_problems():
+    with pytest.raises(zr.ScriptInvalid) as e:
+        zr.validate({"steps": [{"sleep": -1}]})
+    assert str(e.value) == ("the script is not valid (1 problem):\n"
+                            "steps[0]: sleep must be a number of seconds, 0 "
+                            "or more")
+
+
+@pytest.mark.parametrize("step, message", [
+    ({}, "no action; a step needs one of: goto, wait_for, eval, read, click, "
+         "type, press, settle, webmcp_call, for_each, if, repeat, sleep, "
+         "webmcp_list, screenshot"),
+    ({"goto": "https://a.example/", "selector": "x"},
+     'unknown key "selector" for goto'),
+    ({"click": "a", "colour": 1}, 'unknown key "colour" for click'),
+    ({"goto": 5}, "goto must be a non-empty string"),
+    ({"goto": "ftp://a.example/"},
+     "goto must be an http:// or https:// URL, or about:blank"),
+    ({"goto": "javascript:alert(1)"},
+     "goto must be an http:// or https:// URL, or about:blank"),
+    ({"click": "a", "timeout_seconds": 0.5},
+     "timeout_seconds must be a number of 1 or more (default 30, no upper "
+     "limit)"),
+    ({"click": "a", "retries": -1},
+     "retries must be an integer of 0 or more (default 0)"),
+    ({"click": "a", "retry_delay_seconds": -1},
+     "retry_delay_seconds must be a number of 0 or more (default 1)"),
+    ({"click": "a", "navigation_start_seconds": -0.1},
+     "navigation_start_seconds must be a number of 0 or more (default 0.3)"),
+    ({"eval": "1", "navigation_start_seconds": 1},
+     'unknown key "navigation_start_seconds" for eval'),
+    ({"sleep": "1"}, "sleep must be a number of seconds, 0 or more"),
+    ({"repeat": [{"sleep": 0}], "until": "true", "max_iterations": 0},
+     "max_iterations must be an integer of 1 or more (default 100)"),
+    ({"for_each": [1], "as": "x", "steps": [{"sleep": 0}],
+      "on_error": "skip"}, 'on_error must be "stop" or "continue"'),
+    ({"for_each": [1], "steps": [{"sleep": 0}]},
+     "for_each needs as, the name of the current item"),
+    ({"for_each": [1], "as": "x"}, "for_each needs steps"),
+    ({"for_each": {"a": 1}, "as": "x", "steps": [{"sleep": 0}]},
+     "for_each must be a variable name or property path, or a list"),
+    ({"if": "true"}, "if needs then"),
+    ({"repeat": [{"sleep": 0}]}, "repeat needs until"),
+    ({"eval": 5}, "eval must be a script: a string, or an array of lines"),
+    ({"type": "#q"}, "value is required and must be a string"),
+    ({"type": "#q", "value": "x", "submit": "yes"},
+     "submit must be true or false"),
+    ({"press": "Entr"}, "unknown key 'Entr'; closest: Enter"),
+    ({"press": "a", "modifiers": ["Hyper"]}, "unknown modifier 'Hyper'"),
+    ({"settle": False}, "settle must be true or an options object"),
+    ({"settle": {"scrolls": 3}}, "unknown settle option 'scrolls'"),
+    ({"webmcp_call": "search", "arguments": [1]},
+     "arguments must be a JSON object"),
+    ({"webmcp_list": "yes"}, "webmcp_list must be true"),
+    ({"screenshot": None, "full_page": True, "selector": "#a"},
+     "full_page and selector cannot be combined"),
+    ({"click": "a", "as": "1st"},
+     "as must be a plain identifier (letters, digits and _, not starting "
+     "with a digit)"),
+    ({"click": "a", "as": "a.b"},
+     "as must be a plain identifier (letters, digits and _, not starting "
+     "with a digit)"),
+    ({"goto": "${item url}"},
+     "goto: ${item url} is not a variable name or property path (such as "
+     "item.url or plan.selected[0].url)"),
+])
+def test_step_problems(step, message):
+    lines = _problems({"steps": [step]})
+    assert len(lines) == 1, lines
+    assert lines[0].startswith("steps[0]: " + message), lines
+
+
+@pytest.mark.parametrize("script, message", [
+    ({}, "script: steps is required"),
+    ({"steps": []}, "steps: has no steps"),
+    ({"steps": [{"sleep": 0}], "max_nesting": 0},
+     "max_nesting: must be an integer of 1 or more (default 3)"),
+    ({"steps": [{"sleep": 0}], "results": "x"},
+     'script: unknown key "results" (the keys are steps, result, '
+     'max_nesting)'),
+    ({"steps": [{"sleep": 0, "as": "a"}], "result": "b"},
+     'result: result "b" names no step\'s as'),
+])
+def test_script_problems(script, message):
+    assert _problems(script) == [message]
+
+
+def _nest(levels, inner):
+    step = inner
+    for _ in range(levels):
+        step = {"for_each": [1], "as": f"i{_}", "steps": [step]}
+    return step
+
+
+def test_nesting_deeper_than_max_nesting_names_the_limit():
+    lines = _problems({"steps": [_nest(4, {"sleep": 0})]})
+    assert lines == [
+        'steps[0].steps[0].steps[0].steps[0]: nesting is 4 levels; '
+        'max_nesting is 3. Set "max_nesting" at the top of the script to '
+        'allow more.']
+    _ok({"steps": [_nest(3, {"sleep": 0})]})
+
+
+def test_max_nesting_raises_the_limit():
+    _ok({"steps": [_nest(5, {"sleep": 0})], "max_nesting": 5})
+    lines = _problems({"steps": [_nest(6, {"sleep": 0})], "max_nesting": 5})
+    assert "nesting is 6 levels; max_nesting is 5" in lines[0]
+
+
+def test_if_and_repeat_count_as_nesting():
+    deep = {"if": "true", "then": [
+        {"repeat": [{"if": "1", "then": [
+            {"for_each": [1], "as": "x", "steps": [{"sleep": 0}]}]}],
+         "until": "true"}]}
+    lines = _problems({"steps": [deep]})
+    assert lines[0].startswith(
+        "steps[0].then[0].repeat[0].then[0]: nesting is 4 levels")
+
+
+def test_as_collisions():
+    lines = _problems({"steps": [
+        {"as": "page", "eval": "1"},
+        {"for_each": [1], "as": "page", "steps": [{"sleep": 0}]},
+        {"for_each": [1], "as": "x", "steps": [
+            {"as": "title", "eval": "document.title"}]},
+        {"as": "title", "eval": "2"},
+    ]})
+    assert lines == [
+        'steps[1]: as "page" names this loop\'s item and another step\'s '
+        'result; use another name',
+        'steps[2].steps[0]: as "title" is used both inside and outside a '
+        'loop; use another name',
+    ]
+
+
+def test_run_variable_in_eval_text_points_to_vars():
+    lines = _problems({"steps": [
+        {"as": "plan", "eval": "1"},
+        {"name": "uses", "eval": ["const u = '${plan.url}';", "u"]},
+    ]})
+    assert lines == [
+        "steps[1] (uses): eval: ${plan…} is text substitution; use vars.plan "
+        "inside eval scripts"]
+
+
+def test_template_literals_in_eval_are_left_alone():
+    _ok({"steps": [{"eval": "[...document.links].map(a => `${a.href}`)"}]})
+
+
+def test_eval_lines_are_joined():
+    script = _ok({"steps": [
+        {"eval": ["const a = 1;", "a + 1"]},
+        {"if": ["const b = 2;", "b > 1"], "then": [
+            {"repeat": [{"sleep": 0}], "until": ["true"]}]},
+    ]})
+    assert script["steps"][0]["eval"] == "const a = 1;\na + 1"
+    assert script["steps"][1]["if"] == "const b = 2;\nb > 1"
+    assert script["steps"][1]["then"][0]["until"] == "true"
+
+
+def test_the_spec_example_is_valid():
+    _ok({"steps": [
+        {"goto": "https://www.bim.com.tr/Categories/680/afisler.aspx"},
+        {"name": "plan", "as": "plan", "eval": [
+            "const links = [...document.querySelectorAll('.campaign a')];",
+            "({selected: links.map(a => ({label: a.innerText, url: a.href}))})"
+        ]},
+        {"for_each": "plan.selected", "as": "campaign", "on_error": "continue",
+         "steps": [
+             {"goto": "${campaign.url}"},
+             {"wait_for": ".product", "timeout_seconds": 15},
+             {"settle": True},
+             {"name": "extract-products", "as": "products", "eval": [
+                 "const items = [...document.querySelectorAll('.product')];",
+                 "items.map(p => ({name: p.querySelector('.title')?.innerText, "
+                 "img: p.querySelector('img')?.getAttribute('xsrc')}))"]}]},
+        {"as": "result", "eval": "({generatedAt: new Date().toISOString(), "
+                                 "campaigns: vars.plan.selected, products: "
+                                 "vars.products})"}],
+        "result": "result"})
+
+
+def test_every_step_kind_is_accepted():
+    _ok({"steps": [
+        {"goto": "about:blank"},
+        {"wait_for": "#a", "timeout_seconds": 60, "retries": 2,
+         "retry_delay_seconds": 0.5},
+        {"read": None, "as": "text"},
+        {"read": "#a"},
+        {"click": "a.next", "navigation_start_seconds": 1},
+        {"type": "#q", "value": "${text}", "submit": True},
+        {"press": "Enter", "selector": "#q", "modifiers": ["Shift"],
+         "commands": []},
+        {"settle": {"max_scrolls": 5, "selector": "#panel"}},
+        {"webmcp_call": "search", "arguments": {"q": "${text}"},
+         "frame_id": "F1"},
+        {"webmcp_list": True, "as": "tools"},
+        {"sleep": 0.5},
+        {"screenshot": None},
+        {"screenshot": "shots/a.png", "full_page": True, "overwrite": True},
+        {"screenshot": "shots/b.png", "selector": "#a"},
+        {"repeat": [{"click": "a.more"}], "until": "!document.querySelector("
+         "'a.more')", "max_iterations": 500, "on_error": "continue"},
+        {"if": "vars.text.length > 0", "then": [{"sleep": 0}],
+         "else": [{"sleep": 0}]},
+    ]})

@@ -30,10 +30,25 @@ CDP line number + 1 is the agent's line; on that first line the column is
 corrected by the wrapper's prefix. No script name is added, so page stack
 traces show <anonymous>, as for the DevTools console.
 
+Bindings (browser_run, spec §4.3, D48): `vars` and `lists` reach a step's
+script inside its one Runtime.evaluate call, written into the wrapper's
+first line as plain JavaScript literals built from their JSON, one block
+constant per name. A literal holds data only (strings, numbers, booleans,
+null, arrays, objects), so page data cannot change the script; no page
+function (JSON.parse, an array iterator) is called during the handover, and
+nothing is put on the page's global object. This is about the handover
+only: the agent's script runs in the page's world, so what it does with the
+values can still be seen by the page. The agent's script runs in a
+nested block, so `let`/`const` of the same name shadow them; a script that
+declares the name with `var` gets no binding of that name (L9). They are
+passed only to a script that names them. Stack columns on the first line are
+given as for a script without bindings (L2).
+
 zendriver is not imported here: the cdp module is passed in, and the module
 imports nothing from ayder_cli.
 """
 import json
+import re
 
 NO_VALUE = ("[The script's last statement has no value; end it with an "
             "expression to return one.]")
@@ -164,17 +179,56 @@ def _primitive(ro):
     return json.dumps(ro.value, ensure_ascii=False), None
 
 
-async def evaluate(tab, cdp, script):
+_ANONYMOUS_LINE_1 = re.compile(r"<anonymous>:1:(\d+)")
+
+
+def _string(text):
+    # U+2028 and U+2029 are legal in string literals since ES2019; escaped
+    # anyway.
+    return (json.dumps(text, ensure_ascii=False)
+            .replace("\u2028", "\\u2028").replace("\u2029", "\\u2029"))
+
+
+def _literal(value):
+    """A JavaScript literal of a JSON value. A "__proto__" key is written as
+    a computed key, which makes an own property as JSON.parse does; in a
+    plain object literal it would set the prototype."""
+    if isinstance(value, dict):
+        return "{" + ",".join(
+            ('["__proto__"]' if key == "__proto__" else _string(key))
+            + ":" + _literal(item) for key, item in value.items()) + "}"
+    if isinstance(value, list):
+        return "[" + ",".join(_literal(item) for item in value) + "]"
+    if isinstance(value, str):
+        return _string(value)
+    return json.dumps(value, allow_nan=False)   # numbers, booleans, null
+
+
+def _declaration(bindings):
+    """`const vars = {…}, lists = {…};` (D48)."""
+    return "const " + ", ".join(f"{name} = {_literal(value)}"
+                                for name, value in bindings.items()) + ";"
+
+
+def _shift_columns(text, shift):
+    """Move first-line stack columns back by the bindings' length (L2)."""
+    if not shift or text is None:
+        return text
+    return _ANONYMOUS_LINE_1.sub(
+        lambda m: f"<anonymous>:1:{max(1, int(m.group(1)) - shift)}", text)
+
+
+async def evaluate(tab, cdp, script, bindings=None):
     """Evaluate the agent's script once. Returns (json_text, notice), where
-    notice is None or NO_VALUE. Raises EvalFailed."""
+    notice is None or NO_VALUE. Raises EvalFailed. `bindings` maps names
+    (vars, lists) to JSON values the script can read."""
     # The script starts on each wrapper's first line, so its line numbers
     # are the agent's; no script name is added (D45: a name in page stack
     # traces is an automation marker).
     expr_arrow = "(async () => ("
     if script.lstrip().startswith("{") and await _compiles(
             tab, cdp, expr_arrow + script + "\n))") is None:
-        form, prefix = "an expression", "("
-        source = prefix + script + "\n)"
+        form, prefix, suffix = "an expression", "(", "\n)"
     else:
         arrow = "(async () => {"
         exc = await _compiles(tab, cdp, arrow + script + "\n})")
@@ -184,8 +238,37 @@ async def evaluate(tab, cdp, script):
             raise EvalFailed(
                 "SyntaxError (read as statements): a closing bracket ends the "
                 "script early; nothing ran")
-        form, prefix = "statements", "{"
-        source = prefix + script + "\n}"
+        form, prefix, suffix = "statements", "{", "\n}"
+    shift = 0
+    if bindings:
+        bindings = dict(bindings)
+        if form == "statements":
+            # A script that declares a name itself with var cannot have a
+            # block constant of that name around it: leave that one out.
+            arrow = "(async () => {"
+            while bindings:
+                # A placeholder declaration gives the same answer without
+                # sending the values (review N6).
+                exc = await _compiles(
+                    tab, cdp, arrow + "{"
+                    + _declaration(dict.fromkeys(bindings, 0)) + "{"
+                    + script + "\n}}\n})")
+                text = _description(exc) if exc is not None else ""
+                clash = [n for n in bindings
+                         if f"Identifier '{n}' has already been declared"
+                         in text]
+                if not clash:
+                    break
+                for name in clash:
+                    del bindings[name]
+    if bindings:
+        # One outer block holds the constants; the script's own form
+        # follows on the same first line, so its line numbers are kept.
+        declared = "{" + _declaration(bindings) + prefix
+        shift = len(declared) - len(prefix)
+        prefix = declared
+        suffix += "}"
+    source = prefix + script + suffix
     ro, exc = await tab.send(cdp.runtime.evaluate(
         expression=source, repl_mode=True, await_promise=True,
         user_gesture=True, allow_unsafe_eval_blocked_by_csp=True))
@@ -194,7 +277,7 @@ async def evaluate(tab, cdp, script):
             await _release(tab, cdp, ro.object_id)
         if _is_parse_error(exc):
             raise _syntax_error(exc, form, prefix)   # e.g. a top-level return
-        raise EvalFailed(_description(exc))
+        raise EvalFailed(_shift_columns(_description(exc), shift))
     if ro.object_id is None:
         return _primitive(ro)
     try:
@@ -204,7 +287,8 @@ async def evaluate(tab, cdp, script):
     finally:
         await _release(tab, cdp, ro.object_id)
     if exc is not None:
-        raise EvalFailed(_description(exc))   # a rejected promise
+        # A rejected promise.
+        raise EvalFailed(_shift_columns(_description(exc), shift))
     kind, text = res.value
     if kind == "none":
         return "null", NO_VALUE

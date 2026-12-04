@@ -10,7 +10,7 @@ Plugins maintained in this repository:
 |---|---|---|
 | [`python-tools`](#python-tools) | CST-based Python code editor | `libcst>=1.0` |
 | [`venv-tools`](#venv-tools) | Python virtual environment management | none |
-| [`zendriver-tools`](#zendriver-tools) | Drive a real Chrome browser (open, navigate, read, click, type, press keys, eval, console, WebMCP, close) | `zendriver>=0.18,<0.19` |
+| [`zendriver-tools`](#zendriver-tools) | Drive a real Chrome browser (open, navigate, read, click, type, press keys, eval, console, WebMCP, run scripts, close) | `zendriver>=0.18,<0.19` |
 
 ## External Plugins
 
@@ -143,7 +143,7 @@ Permission: `x` for create/install/remove, `r` for list/activate.
 
 Drive a real Chrome browser from ayder: read JavaScript-heavy pages, debug a localhost app, or work on a site you signed in to by hand. One browser, one tab; macOS and Linux.
 
-**Tools:** `browser_open`, `browser_navigate`, `browser_read`, `browser_click`, `browser_type`, `browser_press`, `browser_eval`, `browser_console`, `browser_webmcp_list`, `browser_webmcp_call`, `browser_close`
+**Tools:** `browser_open`, `browser_navigate`, `browser_read`, `browser_click`, `browser_type`, `browser_press`, `browser_eval`, `browser_console`, `browser_webmcp_list`, `browser_webmcp_call`, `browser_run`, `browser_close`
 
 | Tool | Description |
 |---|---|
@@ -157,11 +157,12 @@ Drive a real Chrome browser from ayder: read JavaScript-heavy pages, debug a loc
 | `browser_console` | Read captured console messages and uncaught exceptions |
 | `browser_webmcp_list` | List the WebMCP tools the page exposes |
 | `browser_webmcp_call` | Call a page's WebMCP tool |
+| `browser_run` | Run a JSON script of steps in one call, inline or from a file: `goto`, `click`, `type`, `eval`, `settle`, `screenshot`, `if`, `repeat … until`, `for_each` loops with variables, retries and per-iteration errors |
 | `browser_close` | Stop the browser; deletes a throwaway profile, keeps a persistent one |
 
 Results longer than `max_chars` are saved whole to a file in the session scratch directory; `save_to` writes a result to a file of your choosing instead. Limits are defaults you can raise per call (`timeout_seconds` has no upper limit), and each limit message names the parameter to raise.
 
-Permissions: `http` for open and navigate, `r` for read, console and WebMCP list, `x` for click, type, press, eval and WebMCP call, `w` for close. All but read, console and WebMCP list are blocked in safe mode.
+Permissions: `http` for open and navigate, `r` for read, console and WebMCP list, `x` for click, type, press, eval, WebMCP call and run, `w` for close. All but read, console and WebMCP list are blocked in safe mode.
 
 **Install (project-local):**
 

@@ -562,6 +562,12 @@ async def navigate_work(ctx, url, profile=None, headless=None, console=None,
     return await _navigate_current(ctx, url)
 
 
+async def launch(ctx, url):
+    """Start Chrome with browser_open's defaults, its tab still blank
+    (browser_run: the first goto step navigates)."""
+    await _launch(ctx, url, None, None, None, None, None)
+
+
 async def _launch(ctx, url, profile, headless, console, webmcp, device):
     """Start Chrome with the browser_open options and set up its first tab
     before its first navigation."""

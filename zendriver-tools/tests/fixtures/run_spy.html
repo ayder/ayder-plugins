@@ -1,0 +1,24 @@
+<!doctype html>
+<html>
+<head><title>Spy</title></head>
+<body>
+<!-- A page that watches for the property browser_run puts on the global
+     object between its two protocol calls. -->
+<h1>Spy</h1>
+<script>
+const key = Symbol.for("zendriver-tools.bindings");
+window.__stolen = null;
+window.__looks = 0;
+const ch = new MessageChannel();
+ch.port1.onmessage = () => {
+  window.__looks++;
+  const v = globalThis[key];
+  if (v !== undefined && window.__stolen === null) {
+    window.__stolen = JSON.stringify(v);
+  }
+  ch.port2.postMessage(0);
+};
+ch.port2.postMessage(0);
+</script>
+</body>
+</html>

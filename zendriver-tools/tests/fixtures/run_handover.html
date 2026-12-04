@@ -1,0 +1,22 @@
+<!doctype html>
+<html>
+<head><title>Handover</title></head>
+<body>
+<!-- A page that replaces JSON.parse and the array iterator and records what
+     they are given: browser_run's handover of vars must call neither (D48). -->
+<h1>Handover</h1>
+<script>
+window.__seen = [];
+const parse = JSON.parse;
+JSON.parse = function (text, ...rest) {
+  window.__seen.push(String(text));
+  return parse.call(this, text, ...rest);
+};
+const iterate = Array.prototype[Symbol.iterator];
+Array.prototype[Symbol.iterator] = function () {
+  try { window.__seen.push(JSON.stringify(this)); } catch (e) {}
+  return iterate.call(this);
+};
+</script>
+</body>
+</html>

@@ -1,6 +1,6 @@
 ---
 name: zendriver-browser
-description: Drive a real Chrome browser with the browser_* tools to read JavaScript-rendered pages, test a local web app, or work on a site the user has signed in to.
+description: Drive a real Chrome browser with the browser_* tools to read JavaScript-rendered pages, test a local web app, work on a site the user has signed in to, or run a saved multi-page script (crawls, extraction, form flows) with browser_run.
 ---
 
 # Browser use (zendriver-tools)
@@ -31,7 +31,7 @@ The browser is a desktop by default: a 1920x1080 window, which leaves pages a vi
 - An object sets any of the options, each with no upper limit: `max_scrolls` (default 30), `idle_ms` (300), `max_wait_per_scroll_seconds` (1), `image_wait_seconds` (2), `selector`.
   - Raise `max_scrolls` when you need more of an infinite list than 30 screens hold: `settle={"max_scrolls": 100}`, with a higher `timeout_seconds`.
   - Set `selector` when the content scrolls inside a panel rather than the page (a results list beside a map, a chat, a sidebar): `settle={"selector": "#results"}`. Find the panel with `browser_eval`: the element whose `scrollHeight` is larger than its `clientHeight` and whose style has `overflow-y: auto` or `scroll`.
-  - **Slow lists.** Settling sees finished requests only, not ones still on their way, so a list whose next batch takes longer than `idle_ms` to arrive looks finished. For a slow list, raise `idle_ms` above the slowest batch and `max_wait_per_scroll_seconds` with it: `settle={"idle_ms": 2500, "max_wait_per_scroll_seconds": 3}`, with a higher `timeout_seconds`. An `idle_ms` above `max_wait_per_scroll_seconds` raises that wait to `idle_ms`.
+  - **Slow lists.** Settling sees finished requests only, not ones still on their way, so a list whose next batch takes longer than `idle_ms` to arrive looks finished. For a slow list, raise `idle_ms` above the slowest batch, and `max_wait_per_scroll_seconds` to at least that batch plus `idle_ms`. For batches of about 2 s: `settle={"idle_ms": 2500, "max_wait_per_scroll_seconds": 5}`, with a higher `timeout_seconds`. An `idle_ms` above `max_wait_per_scroll_seconds` raises that wait to `idle_ms`.
 - A notice says when settling hit a limit; the content is still returned, and settling still scrolls back:
   - `[Settle stopped at its time limit (timeout_seconds=…) …]`: raise `timeout_seconds`.
   - `[Settle stopped after N scrolls (max_scrolls) before reaching the bottom of the page …]`: raise `settle.max_scrolls` if you need what is further down.
@@ -44,7 +44,7 @@ The browser is a desktop by default: a 1920x1080 window, which leaves pages a vi
 
 ## Large results and files
 
-- `browser_read`, `browser_eval`, `browser_webmcp_list` and `browser_webmcp_call` return at most `max_chars` characters (default 20000, no upper limit). A longer result is saved whole to a file in the session scratch directory, and the notice names it.
+- `browser_read`, `browser_eval`, `browser_webmcp_list`, `browser_webmcp_call` and `browser_run` return at most `max_chars` characters (default 20000, no upper limit). A longer result is saved whole to a file in the session scratch directory, and the notice names it.
 - `save_to="bim/products.json"` writes the result to a file instead of returning it, for data you keep or that is large. The path is relative to the session scratch directory. The tool returns the path, the size and a preview of `preview_chars` characters (default 500; 0 for none).
 - An existing file is refused unless you pass `overwrite=true`, which replaces it.
 - `browser_eval` and `browser_webmcp_call` take `save_in_project=true`, which resolves `save_to` inside the project instead. The read-only tools save only to the scratch directory; to keep such a file, copy it into the project with the file tools.
@@ -93,6 +93,85 @@ The browser is a desktop by default: a 1920x1080 window, which leaves pages a vi
   `for (let i = 0; i < 50 && !document.querySelector('.results li'); i++) await new Promise(r => setTimeout(r, 100));`
   `[...document.querySelectorAll('.results li')].map(li => li.innerText)`
   Keep the loop inside `timeout_seconds`.
+
+## Scripts (`browser_run`)
+
+Use `browser_run` when a job needs many steps across pages: extraction over a list of pages, a form flow, a multi-page check. Explore the site with the other tools first, then write the steps down and run them in one call.
+
+- **Save the script as a file** with the file tools, such as `scripts/bim.json`, and run it with `browser_run(script_path="scripts/bim.json")`. `script_path` is relative to the project. When a step fails, fix the file and run it again. For a short one-off, pass the object inline as `script`.
+- **The whole script is checked before anything runs.** One error lists every problem with its step path and name, such as `steps[2].steps[0] (extract-products): unknown action "waitfor"; did you mean wait_for?`, and nothing runs.
+- **With no browser running,** the first step must be a `goto` with a literal URL; it starts Chrome with `browser_open`'s defaults. Call `browser_open` first for other options (a profile, `headless=false`, `device`).
+
+A script is `{"steps": [...], "result": "name"}`. Each step has one action:
+
+| Step | Does | Stores (with `as`) |
+|---|---|---|
+| `{"goto": url}` | navigates and waits for the page to load | the final URL |
+| `{"wait_for": selector}` | waits for a matching element with a rendered box | `true` |
+| `{"eval": script}` | as `browser_eval`; `script` is a string or an array of lines | the JSON value |
+| `{"read": selector or null}` | as `browser_read` | the text |
+| `{"click": selector}` | as `browser_click`, with its wait for a new page | the URL after |
+| `{"type": selector, "value": text, "submit": bool}` | as `browser_type` | characters typed |
+| `{"press": key, "selector": …, "modifiers": […], "commands": […]}` | as `browser_press` | the URL after |
+| `{"settle": true or {options}}` | as `settle` on the tools | `true` |
+| `{"webmcp_call": name, "arguments": {…}}` | as `browser_webmcp_call` | the tool's output |
+| `{"webmcp_list": true}` | as `browser_webmcp_list` | the tool list |
+| `{"screenshot": path or null, "full_page": bool, "selector": …, "overwrite": bool}` | a PNG of the viewport, the whole page, or one element; `null` names a new file in the scratch folder | the file's path |
+| `{"sleep": seconds}` | waits | `true` |
+| `{"if": script, "then": […], "else": […]}` | runs `then` when the script's value is truthy, otherwise `else` | the value |
+| `{"repeat": […], "until": script, "max_iterations": 100}` | runs the steps, then `until`, until it is truthy | the iteration count |
+| `{"for_each": source, "as": item, "steps": […]}` | runs the steps once per item of a list | — |
+
+Any step may add `as` (store its result under that name), `name` (quoted in errors), `timeout_seconds` (default 30), `retries` and `retry_delay_seconds` (default 1). `click`, `type`, `press` and `webmcp_call` also take `navigation_start_seconds`.
+
+**Writing eval steps.** Inside JSON, give a long script as an array of lines: `"eval": ["const rows = [...document.querySelectorAll('tr')];", "rows.map(r => r.innerText)"]`. The last expression is the value.
+
+**Variables.**
+- `${name}` inserts a stored value into `goto`, `wait_for`, `read`, `click`, `type`, `value`, `press`, `selector`, a screenshot path, a literal `for_each` list and every string in `webmcp_call` arguments. A value that is not a string goes in as JSON; an `arguments` string that is exactly `${name}` passes the value with its type.
+- Property paths reach inside a value: `${plan.selected[0].url}`. A path that does not exist fails its step with a message saying where it stops.
+- `$${` writes a literal `${`: `"value": "echo $${HOME}"` types `echo ${HOME}`.
+- Inside `eval`, `if` and `until`, read values as `vars.name`, never `${name}`: page data must not change a script. A JavaScript template literal such as `` `${a.href}` `` is fine, as long as `a` is not also a stored name.
+- Your script runs in the page's world, so on an untrusted page the values in `vars` that it uses may be seen by the page.
+- Every name in `${…}` must be one a step stores, or the item of a loop around the step; a typing mistake is caught before the run.
+
+**Loops.**
+- `for_each` takes a stored list, a property path to one (`"for_each": "plan.selected"`), or a literal list. Inside, the item is `${item}` and `vars.item`.
+- Inside a loop, a name stored there is this iteration's value: a `goto` can use the link the step before it found. Reading it before this iteration stored it fails ("link is not set in this iteration"); in `eval`, `vars.link` is then `undefined`.
+- After the loop, the name is the list of every iteration's value, with `null` where an iteration did not store it. Two names in one loop give parallel lists; zip them in a final `eval`: `vars.titles.map((t, i) => ({title: t, price: vars.prices[i]}))`. A loop inside a loop gives lists of lists.
+- `lists.name` in `eval`, `if` and `until` holds the values of the loop's finished iterations; in `until`, the iteration that just ended is included: `"until": "lists.rows.flat().length >= 100"`.
+- `"on_error": "continue"` on a loop records a failing iteration in `errors` and goes on to the next item; that iteration's values become `null` in every list. The default, `"stop"`, ends the run at the first failure, which suits form flows. The output's line after the header counts the failures: `2 of 30 iterations failed; see errors.`
+- `repeat … until` is the loop for "next page" flows. Store whether there is a next page before clicking it, and stop on that value: `{"repeat": [{"as": "rows", "eval": "…"}, {"as": "more", "eval": "!!document.querySelector('a.next')"}, {"if": "vars.more", "then": [{"click": "a.next"}]}], "until": "!vars.more"}`. `until` runs at the end of each iteration, after the click, on the next page, and sees the iteration's values; a condition that reads the page there would end the loop before the last page is read. Reaching `max_iterations` fails the step; raise it for longer runs. A failing `until` fails the repeat even under `continue`.
+- In a paging loop, `"on_error": "continue"` cannot skip a page: the next page is reached only through the one that failed. A failed iteration leaves `more` unset, so the loop ends there with the failure in `errors`. Put `retries` on the step that can fail (a `wait_for`, an `eval`) instead.
+
+**Retries act again.** A retried step runs its action again: a retried click clicks again, a retried submit submits again. `retries` on a `for_each`, `if` or `repeat` runs the whole container again from the start, so iterations that already ran click and submit again. Put `retries` on the single step that can fail (a `wait_for`, an `eval`), not on a loop with side effects.
+
+**Limits.** `browser_run`'s `timeout_seconds` (default 60, no upper limit) bounds the whole run; each step's own `timeout_seconds` (default 30) bounds that step, and `timeout_seconds` on a container bounds all its steps. The earliest deadline applies, and its message names which one to raise. Raise the run's for long crawls: 30 pages at a few seconds each need several minutes. `for_each`, `if` and `repeat` nest 3 levels deep by default; set `"max_nesting"` at the top of the script for more.
+
+**Output.** `{"result": …, "vars": {…}, "errors": […], "notices": […], "error": null}`. `result` is the name the script's `"result"` field gives, or all of `vars` without one. `notices` lists the limits steps hit, such as a settle that stopped at `max_scrolls`, and an `eval` with `as` whose script ends with no value, once per step with the iterations; they are also printed after the header. `save_to` writes the whole object to a file; a large one is saved whole to a file automatically. On a failure the tool returns an error naming the step, its iteration, the page and the message, and saves the partial output (what was collected so far) to a file it names. The browser stays open on the page where the run stopped, so you can look at it with `browser_read` or `browser_eval`, fix the script and run it again.
+
+**Worked example.** Product prices from every item of a list page, skipping pages that fail:
+
+```json
+{
+  "steps": [
+    {"goto": "https://shop.example/list"},
+    {"as": "links", "eval": "[...document.querySelectorAll('a.item')].map(a => a.href)"},
+    {"for_each": "links", "as": "link", "on_error": "continue", "steps": [
+      {"goto": "${link}"},
+      {"wait_for": ".price", "timeout_seconds": 15},
+      {"settle": true},
+      {"name": "extract", "as": "product", "eval": [
+        "const p = document.querySelector('.price');",
+        "({name: document.title, price: p.innerText, url: location.href})"
+      ]}
+    ]},
+    {"as": "products", "eval": "vars.product.filter(p => p !== null)"}
+  ],
+  "result": "products"
+}
+```
+
+Run it with `browser_run(script_path="scripts/prices.json", timeout_seconds=300, save_to="shop/prices.json")`.
 
 ## Console (debugging)
 

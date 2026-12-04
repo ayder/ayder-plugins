@@ -1,7 +1,7 @@
 """Tool definitions for zendriver-tools (one tab until phase 4).
 
 Schemas publish only the parameters the tools support. Parameters planned
-for later phases (settle, browser_run, new_tab/tab) arrive with them.
+for later phases (new_tab/tab) arrive with them.
 """
 from typing import Tuple
 
@@ -38,10 +38,13 @@ _SETTLE = {
                                 "has loaded for this many milliseconds "
                                 "(default 300). A request still on its way "
                                 "is not seen, so for a slow list raise "
-                                "idle_ms above its slowest batch and "
-                                "max_wait_per_scroll_seconds with it; an "
-                                "idle_ms above max_wait_per_scroll_seconds "
-                                "raises that wait to idle_ms."},
+                                "idle_ms above its slowest batch, and "
+                                "max_wait_per_scroll_seconds to at least "
+                                "that batch plus idle_ms (2 s batches: "
+                                "idle_ms 2500, max_wait_per_scroll_seconds "
+                                "5); an idle_ms above "
+                                "max_wait_per_scroll_seconds raises that "
+                                "wait to idle_ms."},
              "max_wait_per_scroll_seconds": {
                  "type": "number", "minimum": 0, "default": 1,
                  "description": "Longest wait after one scroll (default 1)."},
@@ -528,5 +531,84 @@ TOOL_DEFINITIONS: Tuple[ToolDefinition, ...] = (
         permission="x",
         safe_mode_blocked=True,
         max_result_chars=0,
+    ),    ToolDefinition(
+        name="browser_run",
+        description=(
+            "Run a script of browser steps in one call: crawls, extraction "
+            "over many pages, form flows, multi-page checks. Save the script "
+            "as a JSON file with the file tools and pass script_path, so it "
+            "can be fixed and run again; or pass it inline as script. A "
+            "script is {\"steps\": [...], \"result\": name, \"max_nesting\": "
+            "3}. Each step has one action: goto, wait_for, eval (a string or "
+            "an array of lines), read, click, type (value, submit), press "
+            "(selector, modifiers, commands), settle, webmcp_call "
+            "(arguments), webmcp_list, screenshot (a path or null; "
+            "full_page, selector, overwrite), sleep, if/then/else, "
+            "repeat/until/max_iterations (default 100), and for_each (a "
+            "variable, a property path or a list; as, steps). Any step may "
+            "add as (store its result), name, timeout_seconds (default 30), "
+            "retries and retry_delay_seconds; click, type, press and "
+            "webmcp_call also take navigation_start_seconds. ${name} or "
+            "${name.path[0]} in goto, wait_for, read, click, type, value, "
+            "press, selector, screenshot paths and webmcp_call arguments "
+            "inserts a variable; $${ is a literal ${. Inside eval, if and "
+            "until, read variables as vars.name, and earlier iterations of "
+            "the running loops as lists.name (in until, the iteration "
+            "just finished too). Inside a loop a name is the "
+            "current iteration's value; after the loop it is the list of "
+            "every iteration's values. on_error \"continue\" on a loop "
+            "records a failing iteration in errors and goes on. A retried "
+            "step acts again: a retried click clicks again, and retries on "
+            "for_each, if or repeat run the whole container again from the "
+            "start, so iterations that already ran click and submit again. "
+            "Returns {\"result\", \"vars\", \"errors\", \"notices\", "
+            "\"error\"}; on a "
+            "failure, the step, its iteration and the message, with the "
+            "partial output saved to a file. With no browser running, the "
+            "first step must be a goto, which starts one. The whole script "
+            "is checked before anything runs. See the zendriver-tools "
+            "skill for the step table and examples."
+        ),
+        parameters=_params(
+            {
+                "script": {"type": "object",
+                           "description": "The script inline: {\"steps\": "
+                                          "[...]}. Pass this or "
+                                          "script_path."},
+                "script_path": {"type": "string",
+                                "description": "A JSON file holding the "
+                                               "script, relative to the "
+                                               "project root. Pass this or "
+                                               "script."},
+                "max_chars": _MAX_CHARS,
+                "timeout_seconds": {
+                    "type": "number",
+                    "description": "Deadline for the whole run in seconds "
+                                   "(default 60, no upper limit). Each step "
+                                   "also has its own timeout_seconds "
+                                   "(default 30); the earlier one applies.",
+                    "minimum": 1,
+                    "default": 60,
+                },
+                "save_to": _SAVE_TO,
+                "save_in_project": {
+                    "type": "boolean",
+                    "description": "Resolve save_to and screenshot paths "
+                                   "inside the project root instead of the "
+                                   "session scratch directory (default "
+                                   "false).",
+                    "default": False,
+                },
+                "overwrite": _OVERWRITE,
+                "preview_chars": _PREVIEW_CHARS,
+            },
+            [],
+        ),
+        func_ref="browser_tools:browser_run",
+        tags=("browser",),
+        permission="x",
+        safe_mode_blocked=True,
+        max_result_chars=0,
+        path_parameters=("script_path",),
     ),
 )

@@ -1,0 +1,23 @@
+<!doctype html>
+<html>
+<head><title>Chat</title>
+<style>
+#chat { height: 400px; overflow: auto; }
+.msg { height: 60px; }
+#more { height: 3000px; }
+</style>
+</head>
+<body>
+<div id="chat">
+<script>
+for (let i = 0; i < 30; i++) document.write(`<div class="msg">Message ${i}</div>`);
+</script>
+</div>
+<div id="more">The page itself is tall too.</div>
+<script>
+// A chat panel opens at its newest message, its bottom.
+const chat = document.getElementById("chat");
+chat.scrollTop = chat.scrollHeight;
+</script>
+</body>
+</html>

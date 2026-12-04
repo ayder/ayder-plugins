@@ -1,0 +1,26 @@
+<!doctype html>
+<html>
+<head><title>Run List</title></head>
+<body>
+<!-- browser_run's fixture site: a list of three items. -->
+<h1>Products</h1>
+<ul>
+  <li><a class="item" href="run_item.html?n=1">One</a></li>
+  <li><a class="item" href="run_item.html?n=2">Two</a></li>
+  <li><a class="item" href="run_item.html?n=3">Three</a></li>
+</ul>
+<a id="next" href="run_item.html?n=1">first item</a>
+<div id="hidden" style="display: none">hidden</div>
+<div id="box" style="width: 120px; height: 80px; margin-top: 1500px;
+     background: rgb(0, 128, 255)"></div>
+<script>
+// An element that appears late.
+setTimeout(() => {
+  const el = document.createElement("p");
+  el.className = "late";
+  el.textContent = "late";
+  document.body.appendChild(el);
+}, 400);
+</script>
+</body>
+</html>

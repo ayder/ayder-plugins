@@ -131,6 +131,13 @@ async def setup_tab(tab, capture, discard=True):
     tab.add_handler(cdp.page.FrameNavigated, _on_page_url)
     tab.add_handler(cdp.page.NavigatedWithinDocument, _on_page_url)
     await tab.send(cdp.page.enable())
+    # The page's URL as it stands (phase 4 review M2): a tab the page
+    # opened may have navigated before Page.enable, so its frameNavigated
+    # has gone by. Read before capture replays the page's entries.
+    ts = state.tab_state(tab)
+    if ts is not None:
+        frame = (await tab.send(cdp.page.get_frame_tree())).frame
+        ts.url = frame.url + (frame.url_fragment or "")
     await tab.send(cdp.page.set_lifecycle_events_enabled(True))
     await tab.send(cdp.emulation.set_focus_emulation_enabled(True))
     if capture:
@@ -705,7 +712,6 @@ async def _adopt(info):
     source = opener or state.current()
     capture = source.console_capture if source is not None else False
     ts = state.add_tab(tab, capture)
-    ts.url = info.url       # entries it logged already are this page's
     await setup_tab(tab, capture, discard=False)
     await setup_device(tab, state.device_setting)
     if state.webmcp_setting:

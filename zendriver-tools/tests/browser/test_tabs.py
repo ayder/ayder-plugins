@@ -272,7 +272,14 @@ def test_a_page_opened_tab_captures_as_its_opener(fixture_server, console,
     _ok(bt.browser_tabs(switch_to="t2"))
     text = _ok(bt.browser_console())
     if seen:
-        assert "[log] marker-popup" in text
+        # The entries name the page that logged them (phase 4 review M2),
+        # the ones it logged before it was registered and later ones.
+        url = f"{base}/console_marker.html?m=popup"
+        assert text.split("\n") == [untrusted_line(url), f"--- {url}",
+                                     "[log] marker-popup"]
+        _ok(bt.browser_eval(script="console.log('later'); 1"))
+        assert _ok(bt.browser_console()).split("\n")[1:] == [
+            f"--- {url}", "[log] later"]
     else:
         assert text.endswith("Console capture is off; enable it with "
                              "browser_console(capture=true) or "

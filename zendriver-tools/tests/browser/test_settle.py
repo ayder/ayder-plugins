@@ -88,10 +88,18 @@ def test_settle_right_after_open_loads_the_first_screen_too(open_page):
 
 @pytest.mark.browser
 def test_settle_false_is_today(open_page):
-    open_page("settle_lazy.html")
-    plain = str(bt.browser_eval(script=EMPTY_SRC))
-    assert str(bt.browser_eval(script=EMPTY_SRC, settle=False)) == plain
+    """The output is unchanged (on a page that does not change by itself),
+    and nothing is scrolled."""
+    open_page("page.html")
+    plain = str(bt.browser_eval(script="document.title"))
+    assert str(bt.browser_eval(script="document.title", settle=False)) == \
+        plain
     assert str(bt.browser_read()) == str(bt.browser_read(settle=False))
+    open_page("settle_lazy.html")
+    _eval("window.__scrolled = 0; addEventListener('scroll', "
+          "() => window.__scrolled++)")
+    bt.browser_read(settle=False)
+    assert _eval("window.__scrolled")[0] == ["0"]
 
 
 @pytest.mark.browser

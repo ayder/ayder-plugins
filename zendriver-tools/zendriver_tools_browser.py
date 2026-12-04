@@ -706,7 +706,9 @@ async def _adopt(info):
     may still be empty; entries it logged before this are replayed, not
     discarded. WebMCP's enable replays its tools, and mobile emulation
     applies from its next navigation. Chrome brings a new tab to the
-    front, so the current tab is brought back (U4)."""
+    front, so after a tab the page opened (one with an opener) the
+    current tab is brought back (U4). A tab opened from outside, such as
+    one the user opens in a visible window, is left in front (D51)."""
     tab = await state.browser._get_tab(info.target_id)
     if _known(info.target_id):
         return
@@ -720,7 +722,7 @@ async def _adopt(info):
     if state.webmcp_setting:
         await setup_webmcp(tab)
     current = state.current()
-    if current is not None and current is not ts:
+    if info.opener_id and current is not None and current is not ts:
         await activate(current)
 
 

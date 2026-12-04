@@ -468,3 +468,25 @@ def test_a_new_tab_that_does_not_load_is_named_in_the_error(fixture_server):
     rows = _rows(bt.browser_tabs())
     assert rows[0] == f"t1 | {base}/page.html | Fixture Page"
     assert rows[1].startswith(f"* t2 | {base}/__hang | ")
+
+
+# -- a tab opened from outside the page (D51) ---------------------------------
+
+def test_a_tab_opened_from_outside_is_listed_and_left_in_front(
+        fixture_server):
+    base = fixture_server
+    _ok(bt.browser_open(url=f"{base}/page.html"))
+
+    # A tab with no opener, as when the user opens one in a visible window.
+    # No tool opens such a tab, so the test creates it through Chrome.
+    async def outside(ctx):
+        from zendriver import cdp
+        await state.browser.connection.send(
+            cdp.target.create_target(f"{base}/search.html"))
+    state.run_call(outside, timeout_s=10, pin=False)
+    # Listed as soon as it appears; the poll waits for its page's title.
+    assert _until(lambda: _rows(bt.browser_tabs()) == [
+        f"* t1 | {base}/page.html | Fixture Page",
+        f"t2 | {base}/search.html | Search Box"])
+    assert _front() == ["t2"]
+    assert _value("location.pathname") == "/page.html"

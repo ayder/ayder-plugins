@@ -1,8 +1,7 @@
 """Tool definitions for zendriver-tools (one tab until phase 4).
 
-Schemas publish only the parameters the MVP supports; deferred parameters
-(text click, include_links, clear/submit typing, new_tab/tab, screenshot)
-are in the plan's Backlog groups 1-2.
+Schemas publish only the parameters the tools support. Parameters planned
+for later phases (settle, browser_run, new_tab/tab) arrive with them.
 """
 from typing import Tuple
 
@@ -341,7 +340,8 @@ TOOL_DEFINITIONS: Tuple[ToolDefinition, ...] = (
             "declarations become page globals. A script ending in a "
             "statement with no value (const x = 1;) returns null with a "
             "notice. A top-level function, symbol, DOM node or circular "
-            "value returns a short description string."
+            "value returns a description string: a function's signature, a "
+            "symbol's text, or a class or node name."
         ),
         parameters=_params(
             {

@@ -55,7 +55,7 @@ REQUIRED = {
 }
 
 
-def test_seven_definitions_with_exact_flags():
+def test_definitions_with_exact_flags():
     defs = {td.name: td for td in bd.TOOL_DEFINITIONS}
     assert set(defs) == set(EXPECTED)
     for name, (perm, blocked) in EXPECTED.items():

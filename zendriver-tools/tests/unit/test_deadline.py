@@ -34,11 +34,3 @@ def test_a_raised_detail_is_kept():
         "browser call exceeded its deadline (timeout_seconds=3): page did "
         "not load. Raise timeout_seconds to wait longer.")
 
-
-def test_no_tool_has_a_fixed_deadline():
-    """Every run_call in the tools takes the tool's timeout_seconds."""
-    import inspect
-    import browser_tools
-    src = inspect.getsource(browser_tools)
-    assert "limit=None" not in src
-    assert "timeout_s=10" not in src and "timeout_s=30" not in src

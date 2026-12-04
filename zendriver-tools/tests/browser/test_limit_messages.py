@@ -82,3 +82,12 @@ def test_max_chars_above_the_old_ceiling(fixture_server):
     r = bt.browser_eval(script="'x'.repeat(150000)", max_chars=200000)
     assert isinstance(r, ToolSuccess), r
     assert str(r).split("\n")[1] == '"' + "x" * 150000 + '"'
+
+
+def test_a_script_that_never_finishes(fixture_server):
+    """Review L3: the deadline message says what did not finish."""
+    assert isinstance(bt.browser_open(url=fixture_server + "/page.html"),
+                      ToolSuccess)
+    _deadline(bt.browser_eval(script="await new Promise(() => {})",
+                              timeout_seconds=1), 1,
+              "the script did not finish")

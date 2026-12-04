@@ -368,3 +368,12 @@ def test_commands_validation(fixture_server):
     for bad in ("selectAll", [""], [1], {"a": 1}):
         r = bt.browser_press(key="a", commands=bad)
         assert isinstance(r, ToolError) and r.category == "validation", bad
+
+
+def test_empty_commands_run_no_command(fixture_server):
+    """Review L4: commands=[] replaces the table entry with nothing."""
+    _open(fixture_server, "editing.html")
+    _caret_at_end("e1")
+    _press("a", modifiers=["Meta"], commands=[])   # no select-all
+    _press("Backspace")
+    assert _value("e1") == "hello worl"

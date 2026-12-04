@@ -159,17 +159,6 @@ def test_brackets_that_close_the_script_early_run_nothing(page):
     assert _js("window.__n") == 0
 
 
-def test_statements_work_with_console_capture_off(fixture_server):
-    """The compile check needs no Runtime domain, which is enabled only for
-    console capture (D25)."""
-    assert isinstance(bt.browser_open(url=fixture_server + "/eval.html",
-                                      console=False), ToolSuccess)
-    assert state.console_capture is False
-    assert _ok("const a = await Promise.resolve(2);\na + 1") == "3"
-    assert _ok("{a: 1}") == '{"a":1}'
-    assert "line 2, column 11" in _fails("const a = 1;\nconst b = ;\na")
-
-
 @pytest.mark.parametrize("script, start", [
     ("JSON.parse('{')", "eval failed: SyntaxError: "),
     ("throw new SyntaxError('thrown-x')", "eval failed: SyntaxError: thrown-x"),

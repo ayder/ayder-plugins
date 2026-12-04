@@ -475,7 +475,9 @@ def browser_eval(script=None, max_chars=20000, timeout_seconds=30,
 
     async def work(ctx):
         from zendriver import cdp
+        state.waiting("the script did not finish")
         json_text, notice = await zeval.evaluate(state.tab, cdp, script)
+        state.waiting(None)
         # The URL read shares the call's deadline (timeout_seconds).
         return json_text, notice, await state.tab.evaluate("location.href")
 

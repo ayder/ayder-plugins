@@ -685,12 +685,48 @@ async def _adopt(info):
         await activate(current)
 
 
+_stopping = False        # stop_browser is running: its tabs' ends are its own
+
+
 async def stop_browser(deadline):
     """Stop the browser as browser_close does: one executor worker owns the
     shutdown (close_worker); a throwaway profile is deleted."""
-    await asyncio.get_running_loop().run_in_executor(
-        None, close_worker, state.browser, state.handle, state.profile_dir,
-        state.profile_kind == "throwaway", deadline)
+    global _stopping
+    _stopping = True
+    try:
+        await asyncio.get_running_loop().run_in_executor(
+            None, close_worker, state.browser, state.handle,
+            state.profile_dir, state.profile_kind == "throwaway", deadline)
+    finally:
+        _stopping = False
+
+
+# A tab that closed by itself is removed within this long when it was the
+# last one, as browser_close would remove it.
+SELF_CLOSE_SECONDS = 30
+
+
+async def _on_target_destroyed(event):
+    """A tab closed by itself (a popup's window.close(), the user closing a
+    tab in a visible window): removed as browser_close(tab) would remove
+    it, including the choice of a new current tab and stopping the browser
+    after the last one (spec §8.1, U4). The plugin's own closes have
+    removed their tab already."""
+    if _stopping or state.browser is None:
+        return
+    ts = next((t for t in state.tabs.values()
+               if t.tab.target_id == event.target_id), None)
+    if ts is None:
+        return
+    try:
+        if list(state.tabs) == [ts.id]:
+            await stop_browser(time.monotonic() + SELF_CLOSE_SECONDS)
+            return
+        now = state.remove_tab(ts)
+        if now is not None:
+            await activate(now)
+    except Exception:
+        pass   # the browser may be stopping; browser_tabs reconciles
 
 
 async def close_tab(ts, deadline):
@@ -801,6 +837,8 @@ async def _launch(ctx, url, profile, headless, console, webmcp, device):
     # Tabs the page opens are registered as they appear (spec §8.1).
     from zendriver import cdp
     b.connection.add_handler(cdp.target.TargetCreated, _on_target_created)
+    b.connection.add_handler(cdp.target.TargetDestroyed,
+                             _on_target_destroyed)
     await setup_tab(tab, capture)
     await setup_device(tab, state.device_setting)
     if state.webmcp_setting:

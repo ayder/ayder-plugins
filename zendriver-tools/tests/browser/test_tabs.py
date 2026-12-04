@@ -275,3 +275,57 @@ def test_a_page_opened_tab_captures_as_its_opener(fixture_server, console,
         assert text.endswith("Console capture is off; enable it with "
                              "browser_console(capture=true) or "
                              "browser_open(console=true).")
+
+
+# -- tabs that close by themselves (plan 4.4) ---------------------------------
+
+def _until(check, seconds=5):
+    """Poll the tools until a tab's own close has happened; Chrome closes
+    it asynchronously."""
+    import time
+    end = time.monotonic() + seconds
+    while True:
+        result = check()
+        if result or time.monotonic() >= end:
+            return result
+        time.sleep(0.1)
+
+
+def test_a_popup_that_closes_itself_leaves_the_list(fixture_server):
+    base = fixture_server
+    _ok(bt.browser_open(url=f"{base}/tabs_opener.html"))
+    _ok(bt.browser_click(selector="#popup-auto"))
+    assert _until(lambda: len(_rows(bt.browser_tabs())) == 1)
+    assert _rows(bt.browser_tabs()) == [
+        f"* t1 | {base}/tabs_opener.html | Tab Opener"]
+    assert _value("document.visibilityState") == "visible"
+
+
+@pytest.mark.parametrize("console", [None, False])
+def test_when_the_current_tab_closes_itself_the_lowest_id_is_current(
+        fixture_server, console):
+    base = fixture_server
+    _ok(bt.browser_open(url=f"{base}/tabs_opener.html", console=console))
+    _ok(bt.browser_click(selector="#blank"))
+    _ok(bt.browser_click(selector="#popup"))
+    _ok(bt.browser_tabs(switch_to="t3"))
+    _ok(bt.browser_eval(script="setTimeout(() => window.close(), 100); 1"))
+    assert _until(lambda: len(_rows(bt.browser_tabs())) == 2)
+    assert _rows(bt.browser_tabs()) == [
+        f"* t1 | {base}/tabs_opener.html | Tab Opener",
+        f"t2 | {base}/page.html | Fixture Page"]
+    assert _value("[location.pathname, document.visibilityState]") == [
+        "/tabs_opener.html", "visible"]
+
+
+def test_when_the_last_tab_closes_itself_the_browser_closes(fixture_server):
+    base = fixture_server
+    _ok(bt.browser_open(url=f"{base}/tabs_opener.html"))
+    directory = state.profile_dir
+    _ok(bt.browser_click(selector="#popup"))
+    _ok(bt.browser_tabs(switch_to="t2"))
+    _ok(bt.browser_close(tab="t1"))
+    _ok(bt.browser_eval(script="setTimeout(() => window.close(), 100); 1"))
+    no_browser = "No browser is running. Call browser_open first."
+    assert _until(lambda: str(bt.browser_tabs()) == no_browser)
+    assert state.browser is None and not directory.exists()

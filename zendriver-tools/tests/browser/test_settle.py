@@ -1,6 +1,7 @@
 """F4 / AC-8 (spec §6): settle on browser_read and browser_eval. Every
 browser test runs with console capture on and off: the Runtime domain is
 enabled only while capture is on (D25)."""
+import re
 import time
 
 import pytest
@@ -12,6 +13,10 @@ from ayder_cli.core.result import ToolError, ToolSuccess
 from zendriver_tools_eval import NO_VALUE
 from zendriver_tools_format import untrusted_line
 
+# Settle on a page that draws no frame: 1 s for the frame wait once, then
+# the quiet waits, which Chrome slows down on a hidden page (advice-5:
+# 12.1 s and 13.0 s; 21.5 s and 22.0 s when it waited at every scroll).
+TOOK_HIDDEN = 18
 EMPTY_SRC = "[...document.images].filter(i => !i.getAttribute('src')).length"
 
 
@@ -98,6 +103,43 @@ def test_settle_right_after_open_loads_the_first_screen_too(open_page):
     url = open_page("settle_lazy.html")
     r = bt.browser_eval(script=EMPTY_SRC, settle=True)
     assert _lines(r) == [untrusted_line(url), "0"]
+
+
+def _no_frames_for_t1(base):
+    """The one state found in which a tab draws no frame (advice-5, probe
+    S2): t1 is current but not in front, because a tab opened from outside
+    is left in front (D51), and t1's focus emulation is switched off. No
+    tool produces this state; it is built through CDP below the tools."""
+    async def work(ctx):
+        from zendriver import cdp
+        await state.browser.connection.send(
+            cdp.target.create_target(f"{base}/page.html"))
+        await state.tabs["t1"].tab.send(
+            cdp.emulation.set_focus_emulation_enabled(False))
+    state.run_call(work, timeout_s=30, pin=False)
+
+
+@pytest.mark.browser
+def test_a_page_that_draws_no_frame_is_reported_and_waited_for_once(
+        open_page, fixture_server):
+    """Lazy content that cannot load is reported, not returned silently
+    (advice-5: 21 of 24 images were missing with no notice), and a page
+    that draws nothing is waited for once, not at every scroll."""
+    open_page("settle_lazy.html")
+    _no_frames_for_t1(fixture_server)
+    assert _eval("document.visibilityState")[0] == ['"hidden"']
+    lines, took = _eval(EMPTY_SRC, settle=True, timeout_seconds=120)
+    *notices, missing = lines
+    assert int(missing) > 0
+    assert len(notices) == 1, notices
+    assert re.fullmatch(
+        r"\[Settle: the page drew no frame within 1 s "
+        r"\(max_wait_per_scroll_seconds\) for the starting view and after "
+        r"\d+ scrolls; content that loads when scrolled into view may be "
+        r"missing\. The tab was hidden, and Chrome draws no frames for a "
+        r"hidden tab\.\]",
+        notices[0]), notices[0]
+    assert took < TOOK_HIDDEN, took
 
 
 # -- settle as a string, as ayder passes a model's value (phase 5, 5.5) ------

@@ -72,6 +72,21 @@ def busy_notice(seconds, scrolls):
             f"settle.max_wait_per_scroll_seconds.]")
 
 
+def frameless_notice(seconds, at_start, scrolls, hidden):
+    """No frame came within the per-scroll wait (advice-5, spec §6): lazy
+    content may be missing. The starting view is not counted as a
+    scroll."""
+    where = (["for the starting view"] if at_start else []) + (
+        [f"after {_s(scrolls, 'scroll')}"] if scrolls else [])
+    # A longer wait does not help a hidden tab, so it is not suggested.
+    advice = (" The tab was hidden, and Chrome draws no frames for a hidden "
+              "tab." if hidden else
+              " Raise settle.max_wait_per_scroll_seconds.")
+    return (f"[Settle: the page drew no frame within {seconds:g} s "
+            f"(max_wait_per_scroll_seconds) {' and '.join(where)}; content "
+            f"that loads when scrolled into view may be missing.{advice}]")
+
+
 def images_notice(count, seconds):
     return (f"[Settle: {_s(count, 'image')} had not loaded after {seconds:g} s "
             f"(image_wait_seconds). Raise settle.image_wait_seconds.]")
@@ -162,13 +177,50 @@ def check_settle(value):
 # when image_ms ran out, unscrollable: "window" or "element" when nothing
 # could be scrolled, scroller: the page's scroller to suggest as
 # settle.selector, instead: the scroller settled in place of a window that
-# does not move}. scroller and instead are plain names or null.
+# does not move, frameless_start: no frame came for the starting view,
+# frameless: the scrolls that moved after which no frame came, hidden: the
+# page was not visible when a frame did not come}. scroller and instead
+# are plain names or null.
 _ROUTINE = r"""async (o) => {
   const now = () => performance.now();
   const end = now() + o.budget_ms;
   const left = () => end - now();
   const sleep = (ms) => new Promise((r) => setTimeout(r, Math.max(0, ms)));
-  const frame = () => new Promise((r) => requestAnimationFrame(() => r()));
+  // An idle_ms above per_scroll_ms raises the cap to it (review M2).
+  const cap = Math.max(o.per_scroll_ms, o.idle_ms);
+  // Resolves true once the page has drawn a frame and told its
+  // IntersectionObservers about it: a new observer's first entry comes in
+  // that frame's notify task, after the scroll handlers ran. Then one more
+  // task, since Chrome does not tell observers in the order they were made
+  // (advice-5). Resolves false when no frame came within ms. Under load
+  // Chrome may draw no frame for 400 ms and more early on; a hidden tab
+  // draws none.
+  const rendered = (ms) => new Promise((r) => {
+    let io = null, timer = null;
+    const done = (v) => {
+      clearTimeout(timer);
+      if (io) io.disconnect();
+      if (v) setTimeout(() => r(true), 0); else r(false);
+    };
+    timer = setTimeout(() => done(false), Math.max(0, ms));
+    try {
+      io = new IntersectionObserver(() => done(true));
+      io.observe(document.documentElement);
+    } catch (e) { done(false); }
+  });
+  // Waits for that frame, up to the cap and the time left. False when none
+  // came. A page that is not visible is waited for once, not at every
+  // scroll: after its first miss it counts as drawing none.
+  let dead = false, hidden = false;
+  const frameSeen = async () => {
+    if (dead) return false;
+    if (left() <= 0) return true;   // the time notice says it
+    if (await rendered(Math.min(cap, left()))) return true;
+    if (document.visibilityState !== "visible") dead = hidden = true;
+    return false;
+  };
+  // Where no frame came: the starting view, and the scrolls that moved.
+  let frameless_start = false, frameless = 0;
   let el = null;
   if (o.selector !== null) {
     try { el = document.querySelector(o.selector); }
@@ -223,14 +275,12 @@ _ROUTINE = r"""async (o) => {
     observer = new PerformanceObserver((l) => { count += l.getEntries().length; });
     observer.observe({type: "resource"});
   } catch (e) { observer = null; }
-  // An idle_ms above per_scroll_ms raises the cap to it (review M2).
-  const cap = Math.max(o.per_scroll_ms, o.idle_ms);
-  // After a scroll that moved: let scroll handlers and IntersectionObservers
-  // run. Then wait until no new resource has finished for idle_ms, or cap
+  // After a scroll that moved: wait for the frame that runs the scroll
+  // handlers and tells the IntersectionObservers (advice-5). Then wait until no new resource has finished for idle_ms, or cap
   // at most. Returns true when the wait reached the cap (not the budget)
   // while new resources kept finishing.
   const quiet = async (moved) => {
-    if (moved) await Promise.race([frame().then(frame), sleep(100)]);
+    if (moved && !(await frameSeen())) frameless++;
     const capped = cap <= left();
     const stop = now() + Math.min(cap, Math.max(0, left()));
     const first = count;
@@ -282,7 +332,7 @@ _ROUTINE = r"""async (o) => {
   try {
     // Let the page's observers see the starting view before it scrolls
     // away: lazy content already in view loads too.
-    await Promise.race([frame().then(frame), sleep(100)]);
+    frameless_start = !(await frameSeen());
     if (el) {
       result = await run(of(el));
       if (result.blocked) {
@@ -333,7 +383,8 @@ _ROUTINE = r"""async (o) => {
     if (observer) observer.disconnect();
   }
   return {stopped: result.stopped, scrolls: result.scrolls, busy, pending,
-          unscrollable, scroller: named, instead};
+          unscrollable, scroller: named, instead, frameless_start, frameless,
+          hidden};
 }"""
 
 
@@ -443,6 +494,11 @@ async def settle(tab, cdp, options, deadline, timeout_seconds,
         notices.append(busy_notice(
             max(options["max_wait_per_scroll_seconds"],
                 options["idle_ms"] / 1000), result["busy"]))
+    if result["frameless_start"] or result["frameless"]:
+        notices.append(frameless_notice(
+            max(options["max_wait_per_scroll_seconds"],
+                options["idle_ms"] / 1000), result["frameless_start"],
+            result["frameless"], result["hidden"]))
     if result["pending"]:
         notices.append(images_notice(result["pending"],
                                      options["image_wait_seconds"]))

@@ -71,3 +71,30 @@ def test_first_open_timeout_leaves_no_dead_browser(fixture_server):
     assert isinstance(r, ToolSuccess), r
     assert state.browser is not None and state.handle.poll() is None
     assert {pid for pid, _ in _chrome_children()} == {state.handle.pid}
+
+
+def test_a_chrome_that_exits_at_start_fails_at_once(fixture_server, tmp_path,
+                                                    monkeypatch):
+    """Review M3: the connection attempts cover the deadline, so a Chrome
+    that has exited must be noticed while connecting, and reported with its
+    exit code and what it printed, not as a deadline."""
+    stub = tmp_path / "stub-chrome"
+    stub.write_text("#!/bin/sh\necho 'error while loading shared libraries: "
+                    "libnss3.so' >&2\nexit 127\n")
+    os.chmod(stub, 0o755)
+    monkeypatch.setenv("AYDER_BROWSER_EXECUTABLE", str(stub))
+    before = set(glob.glob(os.path.join(tempfile.gettempdir(), "ayder-zendriver-*")))
+    t0 = time.monotonic()
+    r = bt.browser_open(url=fixture_server + "/page.html", timeout_seconds=30)
+    elapsed = time.monotonic() - t0
+    assert isinstance(r, ToolError) and r.category == "execution", r
+    assert elapsed < 5, elapsed
+    assert "exit code 127" in str(r), str(r)
+    assert "libnss3.so" in str(r), str(r)
+    assert "deadline" not in str(r)
+    assert state.browser is None
+    after = set(glob.glob(os.path.join(tempfile.gettempdir(), "ayder-zendriver-*")))
+    assert after - before == set()
+    monkeypatch.delenv("AYDER_BROWSER_EXECUTABLE")
+    assert isinstance(bt.browser_open(url=fixture_server + "/page.html"),
+                      ToolSuccess)

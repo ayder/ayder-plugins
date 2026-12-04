@@ -479,6 +479,39 @@ def make_open_config(exe, directory, headless, webmcp, seconds_left=None):
     )
 
 
+async def _start_watching(b, exe):
+    """b.start(), while watching the Chrome child: one that exits before
+    it answers fails at once with its exit code and the start of what it
+    printed (review M3). The connection attempts cover the whole deadline,
+    so without this an exited Chrome would be waited for until then."""
+    from zendriver.core import util
+    start = asyncio.ensure_future(b.start())
+    try:
+        while True:
+            done, _ = await asyncio.wait({start}, timeout=0.1)
+            if done:
+                return start.result()
+            proc = getattr(b, "_process", None)
+            if proc is not None and proc.poll() is not None:
+                break
+        start.cancel()
+        try:
+            await start
+        except BaseException:
+            pass
+        try:
+            stderr = (await util._read_process_stderr(proc)).strip()
+        except Exception:
+            stderr = ""
+        printed = f": {stderr[:500]}" if stderr else ""
+        raise chrome.ChromeError(
+            f"Chrome exited during start-up with exit code "
+            f"{proc.returncode}{printed} (executable: {exe})")
+    finally:
+        if not start.done():
+            start.cancel()
+
+
 async def open_work(ctx, url, profile, headless, console=None, webmcp=None,
                     device=None):
     """browser_open: start the browser with these options if none is
@@ -557,7 +590,7 @@ async def _launch(ctx, url, profile, headless, console, webmcp, device):
     ctx.browser = b
     ctx.launch_began = True
     state.waiting("Chrome did not answer")
-    await b.start()
+    await _start_watching(b, exe)
     ctx.handle = b._process
     state.browser = b
     state.handle = b._process

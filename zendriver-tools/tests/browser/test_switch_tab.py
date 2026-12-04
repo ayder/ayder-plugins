@@ -147,6 +147,21 @@ def test_newest_after_a_popup_that_came_and_went_fails_at_once(
         "(current).")
 
 
+def test_newest_waits_past_a_popup_that_closed_before_the_step_before_it(
+        fixture_server, tmp_path):
+    """Plan 5.11 R1: an earlier popup of the run came and went before the
+    step that opens the one asked for, so "newest" waits for that one
+    instead of failing at once on the old one."""
+    _open(fixture_server, -1)
+    out = _out(_run({"steps": [{"click": "#blink"},
+                               {"sleep": 2},
+                               {"click": "#sign-in"},
+                               {"switch_tab": "newest", "as": "popup"},
+                               {"eval": "document.title", "as": "title"}]},
+                    tmp_path))
+    assert out["vars"] == {"popup": "t3", "title": "Sign-in Popup 1"}
+
+
 def test_a_run_whose_popup_closed_does_not_say_it_ended_there(
         fixture_server, tmp_path):
     """Phase 5 review L1: the popup the run switched into closes itself

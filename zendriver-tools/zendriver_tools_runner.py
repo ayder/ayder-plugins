@@ -952,11 +952,13 @@ class Runner:
         # switch_tab (D52): the tab the run started in, the tab it last
         # switched into, the highest tab number at the start or the last
         # switch ("newest" picks only above it), and tab ids by target, to
-        # name a closed opener.
+        # name a closed opener. The start times of the current step and of the one before it ("newest"
+        # counts only a popup that closed after the step before it began).
         start = state.acting()
         self.start_id = start.id if start is not None else None
         self.switched = None
         self.mark = state._next_tab - 1
+        self.step_began = self.before_began = time.monotonic()
         self.known = {}
         self._remember()
         # The tab the run ended in, when not the one it started in.
@@ -1179,6 +1181,7 @@ class Runner:
 
     async def _step(self, step, path):
         action = next(k for k in step if k in ACTIONS)
+        self.before_began, self.step_began = self.step_began, time.monotonic()
         retries = step.get("retries", 0)
         delay = step.get("retry_delay_seconds", DEFAULT_RETRY_DELAY)
         attempt = 0
@@ -1325,12 +1328,15 @@ class Runner:
                      and int(t.id[1:]) > self.mark]
             if found:
                 return max(found, key=lambda t: int(t.id[1:]))
-            gone = [i for i, opener in state.closed.items()
+            gone = [i for i, (opener, when) in state.closed.items()
                     if opener is not None and opener == here.tab.target_id
-                    and int(i[1:]) > self.mark]
+                    and int(i[1:]) > self.mark
+                    and when >= self.before_began]
             if gone:
-                # A popup that came and went: waiting longer cannot help
-                # (phase 5 review L2).
+                # A popup that came and went during the step before: waiting
+                # longer cannot help (phase 5 review L2). One that closed
+                # earlier is passed over, as the popup asked for may still
+                # be coming (plan 5.11 R1).
                 last = max(gone, key=lambda i: int(i[1:]))
                 raise actions.ActionError(
                     f'switch_tab "newest": tab {last}, opened from {here.id}, '

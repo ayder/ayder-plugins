@@ -10,7 +10,7 @@ Plugins maintained in this repository:
 |---|---|---|
 | [`python-tools`](#python-tools) | CST-based Python code editor | `libcst>=1.0` |
 | [`venv-tools`](#venv-tools) | Python virtual environment management | none |
-| [`zendriver-tools`](#zendriver-tools) | Drive a real Chrome browser (open, read, click, type, eval, console, close) | `zendriver>=0.18,<0.19` |
+| [`zendriver-tools`](#zendriver-tools) | Drive a real Chrome browser (open, navigate, read, click, type, press keys, eval, console, WebMCP, close) | `zendriver>=0.18,<0.19` |
 
 ## External Plugins
 
@@ -141,21 +141,27 @@ Permission: `x` for create/install/remove, `r` for list/activate.
 
 ### zendriver-tools
 
-Drive a real Chrome browser from ayder: read JavaScript-heavy pages, debug a localhost app, or work on a site you signed in to by hand. MVP: seven tools, one browser, one tab; macOS and Linux.
+Drive a real Chrome browser from ayder: read JavaScript-heavy pages, debug a localhost app, or work on a site you signed in to by hand. One browser, one tab; macOS and Linux.
 
-**Tools:** `browser_open`, `browser_read`, `browser_click`, `browser_type`, `browser_eval`, `browser_console`, `browser_close`
+**Tools:** `browser_open`, `browser_navigate`, `browser_read`, `browser_click`, `browser_type`, `browser_press`, `browser_eval`, `browser_console`, `browser_webmcp_list`, `browser_webmcp_call`, `browser_close`
 
 | Tool | Description |
 |---|---|
-| `browser_open` | Open an `http`/`https`/`about:blank` URL and wait for load; starts Chrome (headless, throwaway profile by default) |
+| `browser_open` | Open an `http`/`https`/`about:blank` URL and wait for load; starts Chrome (headless, throwaway profile by default) and sets its options |
+| `browser_navigate` | Move the current tab to a URL and wait for load; starts Chrome with the defaults if none is running |
 | `browser_read` | Read rendered page text, optionally by CSS selector |
-| `browser_click` | Click the first visible element matching a CSS selector |
-| `browser_type` | Replace an input field's value (never echoes the value) |
-| `browser_eval` | Evaluate a JSON-valued JavaScript expression once; promises awaited |
+| `browser_click` | Click the first visible element matching a CSS selector; waits for the page it opens |
+| `browser_type` | Replace an input field's value (never echoes the value); `submit=true` then presses Enter |
+| `browser_press` | Press one real key, with modifiers; editing shortcuts (select all, copy, paste, undo …) work |
+| `browser_eval` | Run JavaScript once: an expression or statements, the last value returned as JSON; top-level `await` |
 | `browser_console` | Read captured console messages and uncaught exceptions |
+| `browser_webmcp_list` | List the WebMCP tools the page exposes |
+| `browser_webmcp_call` | Call a page's WebMCP tool |
 | `browser_close` | Stop the browser; deletes a throwaway profile, keeps a persistent one |
 
-Permissions: `http` for open, `r` for read/console, `x` for click/type/eval, `w` for close. Open, click, type, eval and close are blocked in safe mode.
+Results longer than `max_chars` are saved whole to a file in the session scratch directory; `save_to` writes a result to a file of your choosing instead. Limits are defaults you can raise per call (`timeout_seconds` has no upper limit), and each limit message names the parameter to raise.
+
+Permissions: `http` for open and navigate, `r` for read, console and WebMCP list, `x` for click, type, press, eval and WebMCP call, `w` for close. All but read, console and WebMCP list are blocked in safe mode.
 
 **Install (project-local):**
 

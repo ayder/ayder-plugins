@@ -532,8 +532,8 @@ def _literal_screenshots(steps):
 
 def _run_notes(runner, started):
     """The lines after the run's header: the start notice, the error count
-    (M16) and the settle notices, each once per step with the iterations
-    it came in."""
+    (M16) and the output's notices, each once per step with the number of
+    iterations it came in."""
     notes = []
     if started:
         notes.append(STARTED_NOTICE)
@@ -541,16 +541,14 @@ def _run_notes(runner, started):
         n = runner.iterations
         notes.append(f"{len(runner.errors)} of {n} iteration"
                      f"{'' if n == 1 else 's'} failed; see errors.")
-    seen = {}
-    for path, iteration, notice in runner.notices:
-        seen.setdefault((path, notice), []).append(iteration)
-    for (path, notice), iterations in seen.items():
-        if iterations == [None]:
-            notes.append(f"{path}: {notice}")
+    for entry in runner.notices:
+        iterations = entry["iterations"]
+        if iterations is None:
+            notes.append(f"{entry['step']}: {entry['notice']}")
         else:
             count = len(iterations)
-            notes.append(f"{path}: {notice} (in {count} iteration"
-                         f"{'' if count == 1 else 's'})")
+            notes.append(f"{entry['step']}: {entry['notice']} (in {count} "
+                         f"iteration{'' if count == 1 else 's'})")
     return "\n".join(notes) if notes else None
 
 

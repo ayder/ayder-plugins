@@ -73,6 +73,7 @@ def expected_output(base):
             "message": "the step exceeded its deadline (timeout_seconds=1): "
                        "selector '.price' not visible. Raise the step's "
                        "timeout_seconds to wait longer."}],
+        "notices": [],
         "error": None}
 
 

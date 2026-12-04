@@ -70,7 +70,7 @@ def test_reading_steps_store_their_values(fixture_server, pctx):
     assert notes == ["[No browser was running; started one with "
                      "browser_open's defaults.]"]
     assert out == {
-        "result": out["vars"], "errors": [], "error": None,
+        "result": out["vars"], "errors": [], "notices": [], "error": None,
         "vars": {"start": f"{base}/run_list.html", "late": True,
                  "heading": "Products", "count": 3, "settled": True,
                  "after_click": f"{base}/run_item.html?n=1",
@@ -434,7 +434,7 @@ def test_result_picks_a_variable(fixture_server, pctx):
             {"as": "double", "eval": "vars.n * 2"}]}], result="double"))
     assert out == {"result": [2, 4],
                    "vars": {"heading": "Products", "double": [2, 4]},
-                   "errors": [], "error": None}
+                   "errors": [], "notices": [], "error": None}
 
 
 def test_literal_placeholders_and_list_substitution(fixture_server, pctx):
@@ -461,3 +461,10 @@ def test_settle_notices_come_once_per_step(fixture_server, pctx):
         "steps[1].steps[0]: [Settle stopped after 2 scrolls (max_scrolls) "
         "before reaching the bottom of the page. Raise settle.max_scrolls.] "
         "(in 2 iterations)"]
+    # In the output object too, so they survive save_to and spill.
+    assert out["notices"] == [{
+        "step": "steps[1].steps[0]", "name": None,
+        "notice": "[Settle stopped after 2 scrolls (max_scrolls) before "
+                  "reaching the bottom of the page. Raise "
+                  "settle.max_scrolls.]",
+        "iterations": [[0], [1]]}]

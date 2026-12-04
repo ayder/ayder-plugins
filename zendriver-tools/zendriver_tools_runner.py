@@ -829,7 +829,7 @@ class Runner:
         self.vars = Variables(script)
         self.env = env
         self.errors = []
-        self.notices = []    # (step path, iteration, notice)
+        self.notices = []    # the output's notices, once per step and text
         self.iterations = 0  # loop iterations run, for the error count
         # The deadlines in force, as (time, step path or None for the run,
         # timeout_seconds): the run's, then each container step's own.
@@ -848,7 +848,21 @@ class Runner:
             result = out.get(self.script["result"]) \
                 if "result" in self.script else out
         return {"result": result, "vars": out, "errors": self.errors,
-                "error": error}
+                "notices": self.notices, "error": error}
+
+    def _notice(self, step, path, notice):
+        """A step's limit notice (§2.1, §4.5): one entry per step and text,
+        with the iterations it came in (null outside loops)."""
+        iteration = self.vars.iteration()
+        for entry in self.notices:
+            if entry["step"] == path and entry["notice"] == notice:
+                if iteration is not None:
+                    entry["iterations"].append(iteration)
+                return
+        self.notices.append({"step": path, "name": step.get("name"),
+                             "notice": notice,
+                             "iterations": None if iteration is None
+                             else [iteration]})
 
     # -- failures --
 
@@ -1035,9 +1049,8 @@ class Runner:
                 deadline, options,
                 step.get("timeout_seconds", DEFAULT_STEP_TIMEOUT),
                 skipped="the settle step stopped")
-            iteration = self.vars.iteration()
             for notice in notices:
-                self.notices.append((path, iteration, notice))
+                self._notice(step, path, notice)
             return True
         if action == "webmcp_call":
             arguments = self.vars.substitute_arguments(

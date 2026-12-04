@@ -22,6 +22,7 @@ import zendriver_tools_eval as zeval
 import zendriver_tools_keys as zkeys
 import zendriver_tools_settle as zsettle
 import zendriver_tools_state as state
+import zendriver_tools_validation as v
 import zendriver_tools_webmcp as zwebmcp
 
 
@@ -32,6 +33,17 @@ class ActionError(Exception):
     def __init__(self, message, category="execution"):
         super().__init__(message)
         self.category = category
+
+
+async def check_selector(selector):
+    """Refuse a selector CSS does not accept, with one clear message for the
+    tools and the steps (review M2), instead of the driver's error."""
+    problem = await state.tab.evaluate(
+        "(() => { try { document.querySelector(" + json.dumps(selector)
+        + "); return null; } catch (e) { return String(e && e.name); } })()")
+    if problem is not None:
+        raise v.ValidationError(
+            f"selector {selector!r} is not a valid CSS selector")
 
 
 async def _page(tab):
@@ -60,6 +72,8 @@ async def read(deadline, selector=None):
     element that is missing is waited for until the deadline."""
     # Fetch the URL first: no driver call may run after the retry loop, and
     # the URL does not change during a read.
+    if selector is not None:
+        await check_selector(selector)
     url = await state.tab.evaluate("location.href")
     if selector is None:
         text = await state.tab.evaluate(
@@ -86,6 +100,7 @@ async def read(deadline, selector=None):
 async def click(deadline, selector, navigation_start_seconds=0.3):
     """Click the first visible match, then wait for a navigation the click
     starts (spec §5.2). Returns (url, title)."""
+    await check_selector(selector)
     expr = ("(() => { for (const el of document.querySelectorAll("
             + json.dumps(selector) + ")) {"
             " if (el.getClientRects().length > 0) {"
@@ -113,6 +128,7 @@ async def type_text(deadline, selector, value, submit=False,
     """Replace the value of the first ready text field (spec rev5, §8.3).
     Returns (length typed, (url, title) after submit or None)."""
     from zendriver import cdp
+    await check_selector(selector)
     sel = json.dumps(selector)
     val = json.dumps(value)
     # Readiness (spec rev5): the target is the first match that is a text
@@ -209,6 +225,7 @@ async def press(deadline, key, mask=0, commands=None, selector=None,
     Returns (url, title)."""
     from zendriver import cdp
     if selector is not None:
+        await check_selector(selector)
         # Readiness: the first match with a rendered box; focus() it and
         # report whether it took focus. Returns null while none is visible.
         focus = ("(() => { for (const el of document.querySelectorAll("
@@ -411,6 +428,7 @@ async def wait_for(deadline, selector):
     """Wait until an element matching the selector has a rendered box
     (browser_run's wait_for step). An element present with no box does not
     count."""
+    await check_selector(selector)
     expr = ("(() => { for (const el of document.querySelectorAll("
             + json.dumps(selector) + ")) {"
             " if (el.getClientRects().length > 0) return true; }"
@@ -433,6 +451,7 @@ async def screenshot(deadline, full_page=False, selector=None):
     from zendriver import cdp
     clip = None
     if selector is not None:
+        await check_selector(selector)
         expr = ("(() => { for (const el of document.querySelectorAll("
                 + json.dumps(selector) + ")) {"
                 " const r = el.getBoundingClientRect();"

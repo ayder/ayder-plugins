@@ -827,18 +827,17 @@ def _message(exc):
     if isinstance(exc, (actions.ActionError, VariableError)):
         return str(exc)
     message = getattr(exc, "message", None)   # zendriver's ProtocolException
-    if isinstance(message, str) and message:
-        return message.split("\n")[0]
-    text = str(exc)
-    return text or type(exc).__name__
+    if isinstance(message, str) and message.strip():
+        return message.strip().split("\n")[0]
+    text = str(exc).strip()
+    return text or f"{type(exc).__name__} (the driver gave no message)"
 
 
 class Runner:
     """Runs a validated script on the current tab.
 
-    `env` gives what lies outside the runner:
-    - env.open_browser(deadline, url): a coroutine that starts a browser and
-      opens url, returning (final_url, title), or None to refuse;
+    The caller starts a browser first when none is running. `env` gives
+    what lies outside the runner:
     - env.save_screenshot(path, overwrite, data): writes the PNG (path None:
       a new file in the scratch folder) and returns its absolute path.
     """
@@ -1068,9 +1067,8 @@ class Runner:
                     f"goto {url!r} is not an http:// or https:// URL; it was "
                     "not opened")
             if state.browser is None:
-                final, _title = await self.env.open_browser(deadline, url)
-            else:
-                final, _title = await actions.navigate(deadline, url)
+                raise actions.ActionError("no browser is running")
+            final, _title = await actions.navigate(deadline, url)
             return final
         if state.browser is None:
             raise actions.ActionError(

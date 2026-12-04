@@ -7,6 +7,9 @@
      opener first, so a test can see that it went through exactly once. -->
 <h1>Done</h1>
 <button id="done" onclick="count('__done'); window.close()">done</button>
+<!-- Escape in this field closes the popup, as a dialog's key might. -->
+<input id="k" type="text"
+       onkeydown="if (event.key === 'Escape') { count('__keys'); window.close(); }">
 <form id="f" onsubmit="count('__submits', q.value); window.close(); return false">
   <input id="q" type="text">
 </form>

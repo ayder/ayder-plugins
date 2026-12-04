@@ -563,6 +563,15 @@ def test_a_submit_that_closes_its_tab_succeeds(fixture_server):
                        "window.__done || 0]") == [1, "sent", 0]
 
 
+def test_a_key_press_that_closes_its_tab_succeeds(fixture_server):
+    _on_done(fixture_server)
+    r = bt.browser_press(key="Escape", selector="#k")
+    assert _ok(r) == ("[The key press was sent; tab t2 then closed; the "
+                      "current tab is now t1.]")
+    assert _value("[location.pathname, window.__keys, window.__done || 0, "
+                  "window.__submits || 0]") == ["/tabs_opener.html", 1, 0, 0]
+
+
 def test_a_script_that_closes_its_tab_returns_null(fixture_server):
     _on_done(fixture_server)
     r = bt.browser_eval(script="window.close(); 1")

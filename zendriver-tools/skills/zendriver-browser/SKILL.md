@@ -19,13 +19,13 @@ The browser is a desktop by default: a 1920x1080 window, which leaves pages a vi
 
 ## Waiting and limits
 
-- Lookups retry until `timeout_seconds` (default 30, no upper limit), so an element that appears late needs no separate wait. A deadline error names what was missing and the value it hit; raise `timeout_seconds` for a slow page.
-- `browser_click`, `browser_press`, `browser_type(submit=true)` and `browser_webmcp_call` return the page they lead to: a navigation that starts within `navigation_start_seconds` (default 0.3) is waited for until its page loads, and the result names the new URL and title. A navigation that starts later cannot be detected. If the page changes after the tool returned, raise `navigation_start_seconds` (for example to 1 or 2) for that action.
+- Lookups retry until `timeout_seconds` (default 30, any number of 1 or more, no upper limit), so an element that appears late needs no separate wait. A deadline error names what was missing and the value it hit; raise `timeout_seconds` for a slow page.
+- `browser_click`, `browser_press`, `browser_type(submit=true)` and `browser_webmcp_call` return the page they lead to: a navigation that starts within `navigation_start_seconds` (default 0.3) is waited for until its page loads, and the result names the new URL and title. A navigation that starts later cannot be detected. If the page changes after the tool returned, raise `navigation_start_seconds` (for example to 1 or 2) for that action. Every such action waits those 0.3 s when nothing navigates; for keys that never navigate, such as the arrows in a list or a combobox, pass `navigation_start_seconds=0`.
 - Every limit is a default you can change per call, and its notice names the parameter to raise.
 
 ## Large results and files
 
-- `browser_read`, `browser_eval`, `browser_webmcp_list` and `browser_webmcp_call` return at most `max_chars` characters (default 20000). A longer result is saved whole to a file in the session scratch directory, and the notice names it.
+- `browser_read`, `browser_eval`, `browser_webmcp_list` and `browser_webmcp_call` return at most `max_chars` characters (default 20000, no upper limit). A longer result is saved whole to a file in the session scratch directory, and the notice names it.
 - `save_to="bim/products.json"` writes the result to a file instead of returning it, for data you keep or that is large. The path is relative to the session scratch directory. The tool returns the path, the size and a preview of `preview_chars` characters (default 500; 0 for none).
 - An existing file is refused unless you pass `overwrite=true`, which replaces it.
 - `browser_eval` and `browser_webmcp_call` take `save_in_project=true`, which resolves `save_to` inside the project instead. The read-only tools save only to the scratch directory; to keep such a file, copy it into the project with the file tools.
@@ -46,7 +46,7 @@ The browser is a desktop by default: a 1920x1080 window, which leaves pages a vi
 - **Press a key.** `browser_press(key, selector=None, modifiers=None)` sends one trusted key, down then up.
   - With `selector`, the first visible match is focused first, never clicked. A list that opens on focus opens.
   - Without `selector`, the key goes to the element that has focus. Use this for Escape in a dialog, Tab, or the arrow keys in a combobox after `browser_type`.
-- **Key names.** DOM `KeyboardEvent.key` names: `Enter`, `Escape`, `Tab`, `Backspace`, `Delete`, the arrows, `Home`, `End`, `PageUp`, `PageDown`, `Insert`, `F1`-`F24`, `MediaPlayPause` and the rest. Also code names such as `KeyA`, `Digit1`, `Numpad5`, `NumpadEnter`, `ShiftRight`, and any single printable character.
+- **Key names.** Every W3C `KeyboardEvent.key` name: `Enter`, `Escape`, `Tab`, `Backspace`, `Delete`, the arrows, `Home`, `End`, `PageUp`, `PageDown`, `Insert`, `F1`-`F24`, `MediaPlayPause`, `Help`, `Copy` and the rest. Also every `KeyboardEvent.code` name, such as `KeyA`, `Digit1`, `Numpad5`, `NumpadEnter`, `ShiftRight`, and any single printable character.
   - Aliases: `Esc`, `Return`, `Del`, `Space`, `Up`, `Down`, `Left`, `Right`.
   - An unknown name is refused, and the error names the closest valid names.
   - CDP key events do not change Chrome's lock state: `CapsLock` reaches the page as a key event, but later letters are not capitalised.

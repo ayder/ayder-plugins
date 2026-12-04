@@ -27,7 +27,7 @@ NAMED = [(n, n, n, c, 0) for n, c in [
     ("Clear", "Clear", "", 12, 0),
     ("Copy", "Copy", "Copy", 0, 0),
     ("ZoomIn", "ZoomIn", "", 0, 0),
-    ("MediaPlay", "MediaPlay", "", 0, 0),
+    ("MediaPlay", "MediaPlay", "MediaPlay", 0, 0),
     ("Abort", "Cancel", "Abort", 3, 0),
     ("NumpadEqual", "=", "NumpadEqual", 0, 3),
 ]
@@ -377,3 +377,22 @@ def test_empty_commands_run_no_command(fixture_server):
     _press("a", modifiers=["Meta"], commands=[])   # no select-all
     _press("Backspace")
     assert _value("e1") == "hello worl"
+
+
+def test_every_name_in_the_table_arrives_as_sent(fixture_server):
+    """Phase 2 step 2.0 (re-check R1-R3): every name the table accepts is
+    pressed once, and the page's keydown carries the key and code the table
+    sends. Chrome turns a key or code it does not know into an empty one."""
+    import zendriver_tools_keys as zk
+    url = _open(fixture_server, "keys.html")
+    wrong = []
+    for name in zk._NAMES:
+        k = zk.resolve_key(name)
+        _js("document.getElementById('k').focus(); window.__keys = []")
+        r = bt.browser_press(key=name, navigation_start_seconds=0)
+        assert isinstance(r, ToolSuccess), (name, r)
+        got = _js("window.__keys")
+        if [(g["key"], g["code"]) for g in got] != [(k.key, k.code)]:
+            wrong.append((name, (k.key, k.code), got))
+    assert _js("location.href") == url
+    assert not wrong, f"{len(wrong)} of {len(zk._NAMES)}: {wrong}"

@@ -46,7 +46,7 @@ The browser is a desktop by default: a 1920x1080 window, which leaves pages a vi
 - **Press a key.** `browser_press(key, selector=None, modifiers=None)` sends one trusted key, down then up.
   - With `selector`, the first visible match is focused first, never clicked. A list that opens on focus opens.
   - Without `selector`, the key goes to the element that has focus. Use this for Escape in a dialog, Tab, or the arrow keys in a combobox after `browser_type`.
-- **Key names.** Every W3C `KeyboardEvent.key` name: `Enter`, `Escape`, `Tab`, `Backspace`, `Delete`, the arrows, `Home`, `End`, `PageUp`, `PageDown`, `Insert`, `F1`-`F24`, `MediaPlayPause`, `Help`, `Copy` and the rest. Also every `KeyboardEvent.code` name, such as `KeyA`, `Digit1`, `Numpad5`, `NumpadEnter`, `ShiftRight`, and any single printable character.
+- **Key names.** Every `KeyboardEvent.key` name Chrome knows: `Enter`, `Escape`, `Tab`, `Backspace`, `Delete`, the arrows, `Home`, `End`, `PageUp`, `PageDown`, `Insert`, `F1`-`F24`, `MediaPlayPause`, `AudioVolumeUp`, `Help`, `Copy` and the rest. Also every `KeyboardEvent.code` name Chrome knows, such as `KeyA`, `Digit1`, `Numpad5`, `NumpadEnter`, `ShiftRight`, and any single printable character.
   - Aliases: `Esc`, `Return`, `Del`, `Space`, `Up`, `Down`, `Left`, `Right`.
   - An unknown name is refused, and the error names the closest valid names.
   - CDP key events do not change Chrome's lock state: `CapsLock` reaches the page as a key event, but later letters are not capitalised.

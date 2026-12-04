@@ -91,8 +91,8 @@ def test_commands_pass_through_unchecked():
 REVIEW_NAMES = (
     "Clear Help Select Cancel Execute Print Power Eject Abort Convert "
     "NonConvert Open NumpadEqual Props Accept ModeChange Attn CrSel ExSel "
-    "EraseEof Play ZoomOut SoftLeft SoftRight Camera Call EndCall VolumeDown "
-    "VolumeUp ZoomIn Copy Paste Cut Undo Redo Find MediaPlay MediaPause Sleep "
+    "EraseEof Play ZoomOut Camera Call EndCall "
+    "ZoomIn Copy Paste Cut Undo Redo Find MediaPlay MediaPause Sleep "
     "Fn IntlBackslash").split()
 
 # A sample from each group of the W3C UI Events key and code lists.
@@ -123,9 +123,9 @@ W3C_SAMPLE = (
     "Teletext VideoModeNext Wink ZoomToggle Unidentified "
     # code values
     "IntlRo IntlYen Lang1 Lang2 Lang3 Lang4 Lang5 NumpadBackspace "
-    "NumpadClear NumpadClearEntry NumpadComma NumpadHash NumpadMemoryAdd "
+    "NumpadClear NumpadClearEntry NumpadComma NumpadMemoryAdd "
     "NumpadMemoryClear NumpadMemoryRecall NumpadMemoryStore "
-    "NumpadMemorySubtract NumpadParenLeft NumpadParenRight NumpadStar "
+    "NumpadMemorySubtract NumpadParenLeft NumpadParenRight "
     "Resume Suspend Turbo F13 F24").split()
 
 
@@ -145,3 +145,52 @@ def test_names_with_a_known_code_and_key():
     assert zk.resolve_key("Help").key_code == 47
     assert zk.resolve_key("Clear").key_code == 12
     assert zk.resolve_key("Copy").text is None      # a named key types nothing
+
+
+# Phase 2 step 2.0 (re-check R1-R3): the table follows Chromium's own lists,
+# ui/events/keycodes/dom/dom_key_data.inc and dom_code_data.inc.
+CHROME_ONLY = (
+    "LaunchAssistant LaunchControlPanel MediaSkip ShiftLevel5 Soft5 Soft6 "
+    "Soft7 Soft8 "
+    # code values
+    "BrightnessDown BrightnessUp DisplayToggleIntExt KeyboardLayoutSelect "
+    "LaunchScreenSaver MailForward MailReply MailSend MediaFastForward "
+    "MediaPause MediaPlay MediaRecord MediaRewind SelectTask ShowAllWindows "
+    "ZoomToggle").split()
+
+
+@pytest.mark.parametrize("name", CHROME_ONLY)
+def test_names_chrome_knows_are_accepted(name):
+    k = zk.resolve_key(name)
+    assert k.key and (k.key == name or k.code == name), (name, k)
+
+
+def test_a_key_that_is_also_a_code_is_sent_with_it():
+    for name in ("BrightnessDown", "MediaPlay", "MailSend", "LaunchAssistant",
+                 "ZoomToggle"):
+        k = zk.resolve_key(name)
+        assert (k.key, k.code) == (name, name), k
+
+
+@pytest.mark.parametrize("name, closest", [
+    ("SoftLeft", "ShiftLeft"), ("SoftRight", "ShiftRight"),
+    ("VolumeDown", "AudioVolumeDown"), ("VolumeUp", "AudioVolumeUp")])
+def test_names_chrome_does_not_know_are_refused(name, closest):
+    """R1: Chrome sends an empty key for these Android names."""
+    with pytest.raises(zk.InvalidKey) as e:
+        zk.resolve_key(name)
+    assert closest in str(e.value), str(e.value)
+
+
+@pytest.mark.parametrize("name, key, code, location", [
+    ("AltGraph", "AltGraph", "AltRight", 2),
+    ("Hiragana", "Hiragana", "Lang4", 0),
+    ("Katakana", "Katakana", "Lang3", 0),
+    ("NumpadHash", "#", "", 3),
+    ("NumpadStar", "*", "", 3),
+    ("Unidentified", "Unidentified", "", 0)])
+def test_codes_chrome_does_not_know_are_not_sent(name, key, code, location):
+    """R3: a code Chrome does not know reaches the page empty. Such a name
+    is sent with the code W3C gives that key, or with none."""
+    k = zk.resolve_key(name)
+    assert (k.key, k.code, k.location) == (key, code, location), k

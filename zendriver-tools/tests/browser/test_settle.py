@@ -112,11 +112,11 @@ def test_a_deadline_with_no_time_to_settle(open_page):
 
 def test_full_resource_buffer_still_waits(open_page):
     """M10: with the resource-timing buffer full, a PerformanceObserver
-    still sees each new request, so settle waits for the chain of six."""
+    still sees each new request, so settle waits for the chain of eight."""
     open_page("settle_buffer.html")
     assert _js("performance.getEntriesByType('resource').length") == 5
     _settle(True)
-    assert _js("document.getElementById('chain').textContent") == "6"
+    assert _js("document.getElementById('chain').textContent") == "8"
 
 
 def test_idle_ms_sets_the_quiet_wait(open_page):

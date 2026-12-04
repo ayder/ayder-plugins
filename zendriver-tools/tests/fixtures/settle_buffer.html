@@ -15,14 +15,15 @@ performance.setResourceTimingBufferSize(5);
 <div id="spacer"></div>
 <div id="chain">0</div>
 <script>
-// When #chain scrolls into view, six requests run one after another, each
-// answered after 250 ms; #chain counts the ones that finished.
+// When #chain scrolls into view, eight requests run one after another, each
+// answered after 150 ms (well inside idle_ms, 300); #chain counts the ones
+// that finished.
 const chain = document.getElementById("chain");
 const io = new IntersectionObserver(async (entries) => {
   if (!entries.some((e) => e.isIntersecting)) return;
   io.disconnect();
-  for (let i = 0; i < 6; i++) {
-    await fetch("/__delay/250/page.html?chain=" + i, {cache: "no-store"});
+  for (let i = 0; i < 8; i++) {
+    await fetch("/__delay/150/page.html?chain=" + i, {cache: "no-store"});
     chain.textContent = String(i + 1);
   }
 });

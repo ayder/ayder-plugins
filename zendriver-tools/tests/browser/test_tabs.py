@@ -1,0 +1,103 @@
+"""F6 tabs (spec §8.1, AC-10): ids, the current tab, tabs the page opens,
+browser_tabs and browser_close(tab), through the tools in real Chrome."""
+import json
+
+import pytest
+
+import browser_tools as bt
+import zendriver_tools_state as state
+from ayder_cli.core.result import ToolError, ToolSuccess
+from zendriver_tools_format import untrusted_line
+
+pytestmark = pytest.mark.browser
+
+
+def _ok(r):
+    assert isinstance(r, ToolSuccess), r
+    return str(r)
+
+
+def _value(script):
+    """browser_eval's JSON value on the current tab."""
+    return json.loads(_ok(bt.browser_eval(script=script)).split("\n")[1])
+
+
+def _tab_line(r):
+    """`<id> | <url> | <title>…`: the line after the untrusted line."""
+    return _ok(r).split("\n")[1]
+
+
+# -- browser_open(new_tab=true) (plan 4.2) ------------------------------------
+
+@pytest.mark.parametrize("console", [None, False])
+def test_new_tab_opens_t2_and_makes_it_current(fixture_server, console):
+    """With capture on (auto, for a local page) and off."""
+    base = fixture_server
+    assert _tab_line(bt.browser_open(url=f"{base}/page.html",
+                                     console=console)).startswith(
+        f"t1 | {base}/page.html | ")
+    r = bt.browser_open(url=f"{base}/search.html", new_tab=True)
+    assert _ok(r).split("\n") == [
+        untrusted_line(f"{base}/search.html"),
+        f"t2 | {base}/search.html | Search Box | throwaway"]
+    # Every tool now acts on t2, and the action tools say so.
+    assert _value("location.pathname") == "/search.html"
+    assert _tab_line(bt.browser_navigate(url=f"{base}/nav.html")).startswith(
+        f"t2 | {base}/nav.html | ")
+    assert _tab_line(bt.browser_click(selector="a")).startswith("t2 | ")
+    assert list(state.tabs) == ["t1", "t2"]
+    # The current tab is the foreground tab, so it renders.
+    assert _value("document.visibilityState") == "visible"
+    r = bt.browser_open(url=f"{base}/page.html", new_tab=True)
+    assert _tab_line(r).startswith(f"t3 | {base}/page.html | ")
+
+
+def test_new_tab_with_no_browser_starts_on_t1(fixture_server):
+    r = bt.browser_open(url=fixture_server + "/page.html", new_tab=True)
+    assert _tab_line(r).startswith(f"t1 | {fixture_server}/page.html | ")
+    assert list(state.tabs) == ["t1"]
+
+
+def test_a_new_tab_is_set_up_before_its_first_navigation(fixture_server):
+    """The first inline log is captured, a tool registered at once is
+    listed, and mobile emulation holds from the first load."""
+    base = fixture_server
+    _ok(bt.browser_open(url=f"{base}/page.html", device="mobile"))
+    _ok(bt.browser_open(url=f"{base}/console_marker.html?m=first",
+                        new_tab=True))
+    assert "marker-first" in _ok(bt.browser_console())
+    _ok(bt.browser_open(url=f"{base}/webmcp_instant.html", new_tab=True))
+    assert '"instant"' in _ok(bt.browser_webmcp_list())
+    _ok(bt.browser_open(url=f"{base}/mobile.html", new_tab=True))
+    assert _value("[window.innerWidth, window.innerHeight]") == [412, 915]
+
+
+def test_tabs_have_separate_consoles_and_webmcp_lists(fixture_server):
+    base = fixture_server
+    _ok(bt.browser_open(url=f"{base}/webmcp_instant.html"))
+    assert '"instant"' in _ok(bt.browser_webmcp_list())
+    _ok(bt.browser_eval(script="console.log('only-in-t1'); 1"))
+    _ok(bt.browser_open(url=f"{base}/console_marker.html?m=t2",
+                        new_tab=True))
+    console = _ok(bt.browser_console(clear=False))
+    assert "marker-t2" in console and "only-in-t1" not in console
+    assert '"instant"' not in _ok(bt.browser_webmcp_list())
+    t1 = state.tabs["t1"]
+    assert any("only-in-t1" in text for _, text in t1.console_buffer)
+    assert any(name == "instant" for _, name in t1.webmcp_tools)
+
+
+def test_new_tab_options_must_match_the_running_browser(fixture_server):
+    _ok(bt.browser_open(url=fixture_server + "/page.html"))
+    r = bt.browser_open(url=fixture_server + "/page.html", new_tab=True,
+                        device="mobile")
+    assert isinstance(r, ToolError)
+    assert str(r) == ("a different device setting is in use; call "
+                      "browser_close first")
+    assert list(state.tabs) == ["t1"]
+
+
+def test_new_tab_must_be_a_boolean(fixture_server):
+    r = bt.browser_open(url=fixture_server + "/page.html", new_tab="yes")
+    assert isinstance(r, ToolError) and r.category == "validation"
+    assert "new_tab" in str(r)

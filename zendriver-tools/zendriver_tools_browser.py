@@ -536,11 +536,16 @@ async def _start_watching(b, exe):
 
 
 async def open_work(ctx, url, profile, headless, console=None, webmcp=None,
-                    device=None):
+                    device=None, new_tab=False):
     """browser_open: start the browser with these options if none is
-    running, then navigate the current tab; on a running browser, exactly
-    navigate_work."""
+    running (its first tab is t1, new_tab or not), then navigate the
+    current tab. On a running browser, exactly navigate_work, or with
+    new_tab, open a tab and make it current (spec §8.1)."""
     if state.browser is not None:
+        if new_tab:
+            return await new_tab_work(ctx, url, profile=profile,
+                                      headless=headless, console=console,
+                                      webmcp=webmcp, device=device)
         return await navigate_work(ctx, url, profile=profile,
                                    headless=headless, console=console,
                                    webmcp=webmcp, device=device)
@@ -548,11 +553,8 @@ async def open_work(ctx, url, profile, headless, console=None, webmcp=None,
     return await _navigate_current(ctx, url)
 
 
-async def navigate_work(ctx, url, profile=None, headless=None, console=None,
-                        webmcp=None, device=None):
-    """Navigate the running browser's current tab (browser_navigate, and
-    browser_open on a running browser): check that the start-up options
-    given match, reclassify console capture, then navigate and wait."""
+def _check_options(profile, headless, webmcp, device):
+    """Start-up options given on a running browser must match it."""
     kind = state.profile_kind
     if profile is not None and kind != f"persistent:{profile}":
         raise ConfigMismatch(
@@ -566,22 +568,66 @@ async def navigate_work(ctx, url, profile=None, headless=None, console=None,
     if device is not None and device != state.device_setting:
         raise ConfigMismatch(
             "a different device setting is in use; call browser_close first")
-    # Capture is runtime-mutable, never a ConfigMismatch (D25/D26). An
-    # explicit value sticks; auto reclassifies the requested URL; an
-    # omitted value in explicit mode keeps the current setting.
+
+
+def _capture_for(url, console):
+    """The capture setting a page at url gets. Capture is runtime-mutable,
+    never a ConfigMismatch (D25/D26): an explicit value sticks; auto
+    reclassifies the requested URL; an omitted value in explicit mode keeps
+    the current setting."""
     if console is not None:
-        new_capture = console
         state.console_auto = False
-    elif state.console_auto:
-        new_capture = zconsole.default_capture_for(url)
-    else:
-        new_capture = state.console_capture
+        return console
+    if state.console_auto:
+        return zconsole.default_capture_for(url)
+    return state.console_capture
+
+
+async def navigate_work(ctx, url, profile=None, headless=None, console=None,
+                        webmcp=None, device=None):
+    """Navigate the running browser's current tab (browser_navigate, and
+    browser_open on a running browser): check that the start-up options
+    given match, reclassify console capture, then navigate and wait."""
+    _check_options(profile, headless, webmcp, device)
+    new_capture = _capture_for(url, console)
     if new_capture != state.console_capture:
         if new_capture:
             await enable_capture(state.tab, discard=True)
         else:
             await disable_capture(state.tab)
     state.current().console_capture = new_capture
+    return await _navigate_current(ctx, url)
+
+
+async def activate(ts):
+    """Bring a tab to the front: Chrome renders only the foreground tab, so
+    the current tab is kept there (spec §8.1, U4)."""
+    from zendriver import cdp
+    await state.browser.connection.send(
+        cdp.target.activate_target(ts.tab.target_id))
+
+
+async def new_tab_work(ctx, url, profile=None, headless=None, console=None,
+                       webmcp=None, device=None):
+    """browser_open(new_tab=true) on a running browser: create a tab on
+    about:blank, set it up as t1 was set up (capture, focus, device,
+    WebMCP) before its first navigation, make it current and the foreground
+    tab, then navigate it. Not browser.get(new_tab=True), whose fixed 10 s
+    wait ignores the deadline (M12)."""
+    from zendriver import cdp
+    _check_options(profile, headless, webmcp, device)
+    capture = _capture_for(url, console)
+    b = state.browser
+    state.waiting("the new tab did not open")
+    target_id = await b.connection.send(cdp.target.create_target("about:blank"))
+    tab = await b._get_tab(target_id)
+    ts = state.add_tab(tab, capture)
+    await setup_tab(tab, capture)
+    await setup_device(tab, state.device_setting)
+    if state.webmcp_setting:
+        await setup_webmcp(tab)
+    state.current_id = ts.id
+    await activate(ts)
     return await _navigate_current(ctx, url)
 
 

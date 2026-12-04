@@ -155,7 +155,8 @@ TOOL_DEFINITIONS: Tuple[ToolDefinition, ...] = (
             "default). Returns the tab id, final URL, title and profile. Call "
             "this before any other browser tool. On a running browser it "
             "navigates the current tab, like browser_navigate; use "
-            "browser_navigate to move to another page. "
+            "browser_navigate to move to another page, or new_tab=true to "
+            "open the URL in a new tab, which becomes the current tab. "
             "Console capture records the page's console messages and uncaught "
             "exceptions. It is on automatically for local addresses (localhost "
             "and loopback IPs such as 127.0.0.1) and off for remote addresses. "
@@ -204,6 +205,15 @@ TOOL_DEFINITIONS: Tuple[ToolDefinition, ...] = (
                                           "running browser returns an error "
                                           "asking you to browser_close first.",
                            "default": "desktop"},
+                "new_tab": {"type": "boolean",
+                            "description": "Open the URL in a new tab and make "
+                                           "it the current tab, which every "
+                                           "tool then acts on (default false). "
+                                           "Tabs get ids t1, t2, … in opening "
+                                           "order, never reused. With no "
+                                           "browser running, the browser "
+                                           "starts with the URL in t1.",
+                            "default": False},
                 "timeout_seconds": _TIMEOUT,
             },
             ["url"],

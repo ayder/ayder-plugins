@@ -19,7 +19,7 @@ EXPECTED = {
 
 SUPPORTED_PARAMS = {
     "browser_open": {"url", "profile", "headless", "console", "webmcp",
-                     "device", "timeout_seconds"},
+                     "device", "new_tab", "timeout_seconds"},
     "browser_navigate": {"url", "timeout_seconds"},
     "browser_read": {"selector", "max_chars", "timeout_seconds", "save_to",
                      "overwrite", "preview_chars", "settle"},

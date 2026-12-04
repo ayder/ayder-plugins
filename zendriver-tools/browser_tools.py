@@ -192,7 +192,7 @@ def _map_error(exc):
 
 
 def browser_open(url, profile=None, headless=None, console=None, webmcp=None,
-                 device=None, timeout_seconds=30):
+                 device=None, new_tab=False, timeout_seconds=30):
     try:
         v.check_url(url)
         v.check_profile(profile)
@@ -205,6 +205,7 @@ def browser_open(url, profile=None, headless=None, console=None, webmcp=None,
             v.check_bool(webmcp, "webmcp")
         if device is not None:
             v.check_device(device)
+        v.check_bool(new_tab, "new_tab")
     except v.ValidationError as e:
         return _err(e)
     lost = _forget_lost_browser()
@@ -212,7 +213,7 @@ def browser_open(url, profile=None, headless=None, console=None, webmcp=None,
         final_url, title, kind = state.run_call(
             functools.partial(zb.open_work, url=url, profile=profile,
                               headless=headless, console=console, webmcp=webmcp,
-                              device=device),
+                              device=device, new_tab=new_tab),
             timeout_s=timeout_seconds, startup=True,
             cleanup=process.cleanup_launch)
     except Exception as e:
@@ -220,7 +221,8 @@ def browser_open(url, profile=None, headless=None, console=None, webmcp=None,
     note = ("" if lost is None else f"[Chrome was no longer running (exit "
             f"code {lost}); started a new browser.]\n")
     return ToolSuccess(f"{untrusted_line(final_url)}\n{note}"
-                       f"t1 | {final_url} | {title} | {kind}")
+                       f"{state.current_tab_id()} | {final_url} | {title} | "
+                       f"{kind}")
 
 
 STARTED_NOTICE = ("[No browser was running; started one with "

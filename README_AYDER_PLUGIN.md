@@ -80,15 +80,15 @@ definitions = "my_definitions.py"   # relative to plugin root
 | Field | Type | Notes |
 |---|---|---|
 | `name` | string | Must match the directory name exactly |
-| `version` | string | Semver; shown in `ayder list-plugins` |
+| `version` | string | Semver; shown in `ayder plugin list` |
 | `api_version` | integer | Must be `1` |
-| `description` | string | Shown in `ayder list-plugins` |
+| `description` | string | Shown in `ayder plugin list` |
 | `author` | string | Free-form string |
 | `[tools] definitions` | string | Filename of the definitions module |
 
 ### `[dependencies]`
 
-Keys are package names, values are pip version specifiers. When a user runs `ayder install-plugin`, they are prompted to install these packages (or run with `--yes` to skip the prompt). The specifiers are passed directly to `pip install`.
+Keys are package names, values are pip version specifiers. When a user runs `ayder plugin install`, they are prompted to install these packages (or run with `--yes` to skip the prompt). The specifiers are passed directly to `pip install`.
 
 ```toml
 [dependencies]
@@ -313,10 +313,10 @@ TOOL_DEFINITIONS: Tuple[ToolDefinition, ...] = (
 
 ```bash
 # Install from local directory
-ayder install-plugin ./hello-plugin
+ayder plugin install ./hello-plugin
 
 # Verify it appears
-ayder list-plugins
+ayder plugin list
 ```
 
 ---
@@ -346,30 +346,30 @@ Use bare module names for any cross-file imports *within* the same plugin. For i
 ### Install from local path
 
 ```bash
-ayder install-plugin /absolute/path/to/my-plugin
+ayder plugin install /absolute/path/to/my-plugin
 # or, from within the plugin repo:
-ayder install-plugin ./my-plugin
+ayder plugin install ./my-plugin
 ```
 
 ### Verify loading
 
 ```bash
-ayder list-plugins
+ayder plugin list
 # Should show your plugin with scope "global"
 ```
 
 ### Force-reinstall after changes
 
 ```bash
-ayder install-plugin ./my-plugin --force
+ayder plugin install ./my-plugin --force
 ```
 
 ### Project-local install (isolated to one project)
 
 ```bash
 cd /path/to/your/project
-ayder install-plugin ./my-plugin --project-local
-ayder list-plugins
+ayder plugin install ./my-plugin --project
+ayder plugin list
 # Should show scope "project"
 ```
 
@@ -415,7 +415,7 @@ my-plugins-repo/
 Users install from the subdirectory URL:
 
 ```bash
-ayder install-plugin https://github.com/your-org/my-plugins-repo/tree/main/hello-plugin
+ayder plugin install https://github.com/your-org/my-plugins-repo/tree/main/hello-plugin
 ```
 
 ayder parses the URL, identifies `your-org/my-plugins-repo` as the owner/repo, `main` as the branch (stripped from the path), and `hello-plugin` as the subdirectory to download. It fetches the files via the GitHub API (no `git` required on the user's machine) and records the commit SHA so updates are deterministic.
@@ -432,7 +432,7 @@ my-plugin-repo/
 ```
 
 ```bash
-ayder install-plugin https://github.com/your-org/my-plugin-repo
+ayder plugin install https://github.com/your-org/my-plugin-repo
 ```
 
 ---
@@ -505,7 +505,7 @@ api_version = "1"
 
 ### Dependency installation is separate from loading
 
-Installing a plugin copies the files but does not automatically install Python dependencies. The user is prompted during `ayder install-plugin` to run `pip install`. If dependencies are missing at load time, the plugin fails with an `ImportError` and is skipped.
+Installing a plugin copies the files but does not automatically install Python dependencies. The user is prompted during `ayder plugin install` to run `pip install`. If dependencies are missing at load time, the plugin fails with an `ImportError` and is skipped.
 
 ### Plugin name must match directory name
 

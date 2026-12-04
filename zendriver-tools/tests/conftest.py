@@ -44,7 +44,7 @@ _STAGE_IGNORE = shutil.ignore_patterns(
 @pytest.fixture
 def staged_project(tmp_path):
     """A temp project with this working tree's plugin copied into its
-    .ayder/plugins, as `ayder install-plugin --project` lays it out."""
+    .ayder/plugins, as `ayder plugin install --project` lays it out."""
     project = tmp_path / "project"
     shutil.copytree(PLUGIN_ROOT,
                     project / ".ayder" / "plugins" / "zendriver-tools",

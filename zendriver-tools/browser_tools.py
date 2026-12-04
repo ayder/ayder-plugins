@@ -39,7 +39,7 @@ def page_line(url, title):
 
 MISSING_DRIVER = (
     "zendriver is not installed in ayder's Python environment. Reinstall the "
-    "plugin with its dependencies: ayder install-plugin <source> --force --yes")
+    "plugin with its dependencies: ayder plugin install <source> --force --yes")
 
 
 def _err(exc):

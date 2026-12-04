@@ -17,8 +17,8 @@ Plugins maintained in this repository:
 ayder plugins can be hosted anywhere — any public GitHub repository that contains a valid `plugin.toml` is installable directly:
 
 ```bash
-ayder install-plugin https://github.com/some-user/my-ayder-plugin
-ayder install-plugin https://github.com/some-org/ayder-tools/tree/main/my-plugin
+ayder plugin install https://github.com/some-user/my-ayder-plugin
+ayder plugin install https://github.com/some-org/ayder-tools/tree/main/my-plugin
 ```
 
 Community-contributed plugins are not listed here. If you're building one, see [README_AYDER_PLUGIN.md](README_AYDER_PLUGIN.md) for the plugin development guide and contract.
@@ -33,13 +33,13 @@ Install a plugin directly from a subdirectory of this repository:
 
 ```bash
 # Install globally (available in every project)
-ayder install-plugin https://github.com/ayder/ayder-plugins/tree/main/venv-tools
+ayder plugin install https://github.com/ayder/ayder-plugins/tree/main/venv-tools
 
 # Install project-locally (only for the current project)
-ayder install-plugin https://github.com/ayder/ayder-plugins/tree/main/venv-tools --project-local
+ayder plugin install https://github.com/ayder/ayder-plugins/tree/main/venv-tools --project
 
 # Install a plugin with pip dependencies
-ayder install-plugin https://github.com/ayder/ayder-plugins/tree/main/python-tools
+ayder plugin install https://github.com/ayder/ayder-plugins/tree/main/python-tools
 # → prompts to install libcst if not present; pass --yes to skip the prompt
 ```
 
@@ -47,32 +47,34 @@ ayder install-plugin https://github.com/ayder/ayder-plugins/tree/main/python-too
 
 ```bash
 # Useful during development or for private plugins
-ayder install-plugin /path/to/my-plugin
-ayder install-plugin ./venv-tools --project-local
+ayder plugin install /path/to/my-plugin
+ayder plugin install ./venv-tools --project
 ```
 
 ### Force-overwrite an existing install
 
 ```bash
-ayder install-plugin https://github.com/ayder/ayder-plugins/tree/main/venv-tools --force
+ayder plugin install https://github.com/ayder/ayder-plugins/tree/main/venv-tools --force
 ```
 
 ---
 
 ## Managing Plugins
 
+The `ayder plugin …` commands need ayder 2.5.12 or later. Older versions use `ayder install-plugin`, `update-plugin`, `uninstall-plugin` and `list-plugins`, which 2.5.x still accepts with a deprecation notice; 2.6.0 removes them. A plugin from this repository can also be named with a version or branch, such as `ayder plugin install zendriver-tools@v1.2.0`; see [docs/PLUGIN_GITHUB_SOURCES.md](docs/PLUGIN_GITHUB_SOURCES.md).
+
 ```bash
 # List all installed plugins (global and project-local)
-ayder list-plugins
+ayder plugin list
 
 # Update all plugins to their latest version
-ayder update-plugin
+ayder plugin update
 
 # Update a specific plugin
-ayder update-plugin venv-tools
+ayder plugin update venv-tools
 
 # Remove a plugin
-ayder uninstall-plugin python-tools
+ayder plugin uninstall python-tools
 ```
 
 ---
@@ -81,7 +83,7 @@ ayder uninstall-plugin python-tools
 
 **Global** (`~/.ayder/plugins/`) — available in every project on this machine.
 
-**Project-local** (`.ayder/plugins/` in project root) — only available when ayder is run from that project. Use `--project-local` when installing.
+**Project-local** (`.ayder/plugins/` in project root) — only available when ayder is run from that project. Use `--project` when installing.
 
 Project-local plugins take precedence over global ones if there are tool name conflicts. A plugin name cannot exist in both scopes simultaneously.
 
@@ -170,7 +172,7 @@ Permissions: `http` for open and navigate, `r` for read, console, tabs and WebMC
 **Install (project-local):**
 
 ```bash
-ayder install-plugin ./zendriver-tools --project
+ayder plugin install ./zendriver-tools --project
 ```
 
 **Signing in by hand (persistent profile):**

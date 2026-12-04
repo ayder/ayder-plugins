@@ -770,8 +770,10 @@ async def adopt(info):
     registered before its set-up ends (capture, focus emulation, device,
     WebMCP, bringing the current tab back), so a set-up in flight is waited
     for even when the tab is known: a call that lists or switches tabs then
-    sees them set up (advice-5, plan 5.9). The call's deadline bounds the
-    wait."""
+    sees them set up (advice-5, plan 5.9). For a known tab that wait is
+    bounded by SETUP_WAIT_SECONDS: a page that shows a dialog as it loads
+    never finishes its set-up, and must not block the listing, nor closing
+    that tab (phase 5 review M2)."""
     if state.browser is None or info.target_id in _closed:
         return
     task = _adopting.get(info.target_id)
@@ -781,17 +783,47 @@ async def adopt(info):
         task = asyncio.ensure_future(_adopt(info))
         _adopting[info.target_id] = task
         task.add_done_callback(
-            lambda _t, tid=info.target_id: _adopting.pop(tid, None))
-    await asyncio.shield(task)
+            lambda _t, tid=info.target_id: _adopted(tid, _t))
+    # Until the tab is registered, its registration is waited for in full,
+    # as before 5.9; from then on its set-up only within the bound.
+    while not task.done() and not _known(info.target_id):
+        await asyncio.wait({task}, timeout=0.05)
+    if task.done():
+        await task      # its result, or its error for sync_tabs (5.10)
+    else:
+        await _bounded(task)
+
+
+def _adopted(target_id, task):
+    """A set-up ended: forget it, and take its error, which a caller that
+    stopped waiting at the bound will not."""
+    _adopting.pop(target_id, None)
+    if not task.cancelled():
+        task.exception()
+
+
+# How long a call waits for a registered tab's set-up in flight before it
+# goes on without it (phase 5 review M2). The slowest set-up measured under
+# load took about 0.4 s (advice-5); a page showing a dialog never finishes.
+SETUP_WAIT_SECONDS = 3
+
+
+async def _bounded(task):
+    """Wait for a set-up task up to SETUP_WAIT_SECONDS, then go on with it
+    still running. An error it ends with within the bound is raised."""
+    try:
+        await asyncio.wait_for(asyncio.shield(task), SETUP_WAIT_SECONDS)
+    except asyncio.TimeoutError:
+        pass
 
 
 async def adoptions():
     """Wait for every tab set-up in flight, for a call that switches to a
-    tab it did not list first (browser_run's switch_tab; plan 5.9). The
-    call's deadline bounds the wait."""
+    tab it did not list first (browser_run's switch_tab; plan 5.9), each up
+    to SETUP_WAIT_SECONDS (phase 5 review M2)."""
     tasks = list(_adopting.values())
     if tasks:
-        await asyncio.gather(*(asyncio.shield(t) for t in tasks),
+        await asyncio.gather(*(_bounded(t) for t in tasks),
                              return_exceptions=True)
 
 

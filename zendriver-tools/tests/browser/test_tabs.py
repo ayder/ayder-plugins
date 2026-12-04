@@ -7,6 +7,7 @@ import time
 import pytest
 
 import browser_tools as bt
+import zendriver_tools_browser as zb
 import zendriver_tools_state as state
 from ayder_cli.core.context import ProjectContext
 from ayder_cli.core.result import ToolError, ToolSuccess
@@ -276,6 +277,30 @@ def test_tabs_the_page_opens_get_the_next_id_without_switching(
         f"t4 | {base}/webmcp_instant.html | WebMCP Instant"]
     assert _value("location.pathname") == "/tabs_opener.html"
     assert _front() == ["t1"]
+
+
+def test_a_page_opened_tab_showing_a_dialog_blocks_no_listing_or_close(
+        fixture_server):
+    """Phase 5 review M2: a tab the page opens that shows a dialog as it
+    loads never finishes its set-up. Listing the tabs, and closing that
+    tab, still answer within the set-up bound, and the opener answers
+    again once the tab is closed. The plugin does not handle JavaScript
+    dialogs (backlog), so the click that opens the popup runs into its own
+    deadline; this test does not depend on what it returns."""
+    base = fixture_server
+    _ok(bt.browser_open(url=f"{base}/tabs_dialog_opener.html"))
+    bt.browser_click(selector="#open", timeout_seconds=3)
+    bound = zb.SETUP_WAIT_SECONDS + 2
+    t0 = time.monotonic()
+    rows = _rows(bt.browser_tabs(timeout_seconds=30))
+    assert time.monotonic() - t0 < bound
+    assert rows == [f"* t1 | {base}/tabs_dialog_opener.html | Dialog Opener",
+                    f"t2 | {base}/tabs_dialog_popup.html | Dialog Popup"]
+    t0 = time.monotonic()
+    assert _ok(bt.browser_close(tab="t2", timeout_seconds=30)) == (
+        "tab t2 closed; the current tab is t1")
+    assert time.monotonic() - t0 < bound
+    assert _value("document.title") == "Dialog Opener"
 
 
 def test_a_page_opened_tab_lists_its_webmcp_tools(fixture_server):

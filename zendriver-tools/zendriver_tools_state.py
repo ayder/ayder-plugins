@@ -83,6 +83,15 @@ def current_tab_id():
     return "t1"
 
 
+def browser_exit_code():
+    """The exit code of the Chrome we launched once it has exited; None
+    while it runs or when no browser is recorded (D49)."""
+    h = handle
+    if browser is None or h is None:
+        return None
+    return h.returncode if h.poll() is not None else None
+
+
 def clear_browser():
     """Forget the browser and everything its start recorded: the next
     browser_open starts a fresh one. Called once its process is reaped, by

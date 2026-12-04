@@ -832,10 +832,7 @@ class _BrowserLost(Exception):
 def _lost_browser():
     """Chrome's exit code when the browser the run uses has exited; None
     while it runs or when none was started."""
-    handle = state.handle
-    if state.browser is None or handle is None:
-        return None
-    return handle.returncode if handle.poll() is not None else None
+    return state.browser_exit_code()
 
 
 # How long a driver error waits for Chrome's exit to show: a killed Chrome
@@ -849,8 +846,7 @@ async def _lost_browser_after(exc):
     LOST_BROWSER_WAIT for the exit; any other failure does not wait (review
     N4)."""
     code = _lost_browser()
-    lost = (exc.connection if isinstance(exc, actions.ActionError)
-            else actions.connection_error(exc))
+    lost = actions.lost_connection(exc)
     if code is not None or state.browser is None or not lost:
         return code
     end = time.monotonic() + LOST_BROWSER_WAIT
@@ -964,8 +960,7 @@ class Runner:
         how = f" (exit code {code})"
         return await self._failed(
             step, path, f"Chrome is no longer running{how}; the run stopped. "
-            "Call browser_close, then browser_open to start a browser again.",
-            ends="browser")
+            "Call browser_open to start a browser again.", ends="browser")
 
     def _limit_failure_kind(self, limit, path):
         """What a deadline ends: the run, a container, or only the step."""

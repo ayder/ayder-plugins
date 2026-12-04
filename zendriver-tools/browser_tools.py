@@ -42,7 +42,9 @@ MISSING_DRIVER = (
 
 
 def _err(exc):
-    return ToolError(str(exc), "validation")
+    # A lost browser is found during the checks but is no argument error.
+    lost = type(exc).__name__ == "BrowserLost"
+    return ToolError(str(exc), "execution" if lost else "validation")
 
 
 # Raised by argument checks that run before any browser work.
@@ -102,6 +104,63 @@ def _deliver(fmt, url, payload, max_chars, save_path, project_ctx, tool,
     return fmt(url, payload, max_chars, note=note, spill=spill, **extra)
 
 
+class BrowserLost(v.ValidationError):
+    """The Chrome this plugin started is no longer running (D49)."""
+
+    def __init__(self, code):
+        super().__init__(lost_message(code))
+        self.code = code
+
+
+def lost_message(code):
+    return (f"Chrome is no longer running (exit code {code}); its browser "
+            "state is cleared. Call browser_open to start a browser.")
+
+
+# How long a lost connection waits for Chrome's exit to show (as the run's
+# LOST_BROWSER_WAIT): a killed Chrome drops its connection first.
+LOST_WAIT_SECONDS = 1.0
+
+
+def _forget_lost_browser(exc=None):
+    """If the Chrome we started has exited, clear its state as browser_close
+    would (a throwaway profile is deleted) and return its exit code; None
+    while it runs (D49, plan 4.0). After `exc`, a lost connection, it first
+    waits up to LOST_WAIT_SECONDS for the exit to show."""
+    code = state.browser_exit_code()
+    if code is None and exc is not None and state.browser is not None \
+            and actions.lost_connection(exc):
+        end = time.monotonic() + LOST_WAIT_SECONDS
+        while code is None and time.monotonic() < end:
+            time.sleep(0.05)
+            code = state.browser_exit_code()
+    if code is None:
+        return None
+    import asyncio
+
+    async def work(ctx):
+        b, handle = state.browser, state.handle
+        if b is None or state.browser_exit_code() is None:
+            return
+        await asyncio.get_running_loop().run_in_executor(
+            None, zb.close_worker, b, handle, state.profile_dir,
+            state.profile_kind == "throwaway", ctx.deadline)
+
+    try:
+        state.run_call(work, timeout_s=10, limit=None)
+    except Exception:
+        pass
+    return code
+
+
+def _require_browser():
+    """A running browser, or the reason there is none."""
+    code = _forget_lost_browser()
+    if code is not None:
+        raise BrowserLost(code)
+    v.require_browser(state.browser is not None)
+
+
 def _missing_driver(exc):
     return (isinstance(exc, ModuleNotFoundError)
             and (exc.name or "").split(".")[0] == "zendriver")
@@ -110,6 +169,10 @@ def _missing_driver(exc):
 def _map_error(exc):
     if _missing_driver(exc):
         return ToolError(MISSING_DRIVER, "execution")
+    if not isinstance(exc, BrowserLost):
+        code = _forget_lost_browser(exc)
+        if code is not None:
+            return ToolError(lost_message(code), "execution")
     if isinstance(exc, (v.ValidationError, zf.SaveRefused,
                         profiles.ProfileError)):
         return ToolError(str(exc), "validation")
@@ -144,6 +207,7 @@ def browser_open(url, profile=None, headless=None, console=None, webmcp=None,
             v.check_device(device)
     except v.ValidationError as e:
         return _err(e)
+    lost = _forget_lost_browser()
     try:
         final_url, title, kind = state.run_call(
             functools.partial(zb.open_work, url=url, profile=profile,
@@ -153,8 +217,10 @@ def browser_open(url, profile=None, headless=None, console=None, webmcp=None,
             cleanup=process.cleanup_launch)
     except Exception as e:
         return _map_error(e)
-    return ToolSuccess(
-        f"{untrusted_line(final_url)}\nt1 | {final_url} | {title} | {kind}")
+    note = ("" if lost is None else f"[Chrome was no longer running (exit "
+            f"code {lost}); started a new browser.]\n")
+    return ToolSuccess(f"{untrusted_line(final_url)}\n{note}"
+                       f"t1 | {final_url} | {title} | {kind}")
 
 
 STARTED_NOTICE = ("[No browser was running; started one with "
@@ -171,6 +237,9 @@ def browser_navigate(url=None, timeout_seconds=30):
         v.check_timeout(timeout_seconds)
     except v.ValidationError as e:
         return _err(e)
+    lost = _forget_lost_browser()
+    if lost is not None:
+        return ToolError(lost_message(lost), "execution")
     if state.browser is None:
         try:
             final_url, title, _kind = state.run_call(
@@ -206,7 +275,7 @@ def browser_read(selector=None, max_chars=20000, timeout_seconds=30,
         if selector is not None:
             v.require_str(selector, "selector")
         settle_options = zsettle.check_settle(settle)
-        v.require_browser(state.browser is not None)
+        _require_browser()
         # Read permission: the scratch directory only (U3).
         save_path = _save_path(save_to, project_ctx, overwrite=overwrite,
                                preview_chars=preview_chars)
@@ -239,7 +308,7 @@ def browser_click(selector=None, timeout_seconds=30,
         v.require_str(selector, "selector")
         v.check_timeout(timeout_seconds)
         v.check_navigation_start(navigation_start_seconds)
-        v.require_browser(state.browser is not None)
+        _require_browser()
     except v.ValidationError as e:
         return _err(e)
 
@@ -263,7 +332,7 @@ def browser_type(selector=None, value=None, timeout_seconds=30, submit=False,
         v.check_bool(submit, "submit")
         v.check_navigation_start(navigation_start_seconds)
         v.check_timeout(timeout_seconds)
-        v.require_browser(state.browser is not None)
+        _require_browser()
     except v.ValidationError as e:
         return _err(e)
 
@@ -298,7 +367,7 @@ def browser_press(key=None, selector=None, modifiers=None, commands=None,
         if selector is not None:
             v.require_str(selector, "selector")
         v.check_timeout(timeout_seconds)
-        v.require_browser(state.browser is not None)
+        _require_browser()
     except (v.ValidationError, zkeys.InvalidKey) as e:
         return _err(e)
 
@@ -321,7 +390,7 @@ def browser_eval(script=None, max_chars=20000, timeout_seconds=30,
         v.check_timeout(timeout_seconds)
         v.check_max_chars(max_chars)
         settle_options = zsettle.check_settle(settle)
-        v.require_browser(state.browser is not None)
+        _require_browser()
         save_path = _save_path(save_to, project_ctx, save_in_project,
                                overwrite, preview_chars)
     except _INVALID as e:
@@ -359,7 +428,7 @@ def browser_console(clear=True, capture=None, timeout_seconds=30):
         v.check_bool(clear, "clear")
         if capture is not None:
             v.check_bool(capture, "capture")
-        v.require_browser(state.browser is not None)
+        _require_browser()
     except v.ValidationError as e:
         return _err(e)
 
@@ -397,6 +466,10 @@ def browser_console(clear=True, capture=None, timeout_seconds=30):
 def browser_close(timeout_seconds=30):
     try:
         v.check_timeout(timeout_seconds)
+        lost = _forget_lost_browser()
+        if lost is not None:
+            return ToolSuccess(f"browser closed (Chrome was no longer "
+                               f"running; exit code {lost})")
         v.require_browser(state.browser is not None)
     except v.ValidationError as e:
         return _err(e)
@@ -426,7 +499,7 @@ def browser_webmcp_list(max_chars=20000, timeout_seconds=30, save_to=None,
     try:
         v.check_max_chars(max_chars)
         v.check_timeout(timeout_seconds)
-        v.require_browser(state.browser is not None)
+        _require_browser()
         # Read permission: the scratch directory only (U3).
         save_path = _save_path(save_to, project_ctx, overwrite=overwrite,
                                preview_chars=preview_chars)
@@ -464,7 +537,7 @@ def browser_webmcp_call(name, arguments=None, frame_id=None, max_chars=20000,
         v.check_max_chars(max_chars)
         v.check_timeout(timeout_seconds)
         v.check_navigation_start(navigation_start_seconds)
-        v.require_browser(state.browser is not None)
+        _require_browser()
         save_path = _save_path(save_to, project_ctx, save_in_project,
                                overwrite, preview_chars)
     except _INVALID as e:
@@ -599,6 +672,9 @@ def browser_run(script=None, script_path=None, max_chars=20000,
         v.check_timeout(timeout_seconds)
         v.check_max_chars(max_chars)
         steps = zr.validate(_load_script(script, script_path))
+        lost = _forget_lost_browser()
+        if lost is not None:
+            raise BrowserLost(lost)
         if state.browser is None:
             first = steps["steps"][0]
             if "goto" not in first:

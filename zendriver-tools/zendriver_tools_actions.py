@@ -293,6 +293,13 @@ def connection_error(exc):
                                   "ConnectionClosedOK")
 
 
+def lost_connection(exc):
+    """connection_error, also for an ActionError made from one."""
+    if isinstance(exc, ActionError):
+        return exc.connection
+    return connection_error(exc)
+
+
 async def evaluate(script, bindings=None):
     """Run the agent's script once (spec §7). Returns (json_text, notice).
     A failure raises ActionError("eval failed: …"). `bindings` (vars,

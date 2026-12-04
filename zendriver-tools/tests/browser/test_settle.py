@@ -115,11 +115,27 @@ def test_scroll_position_is_restored(open_page):
     assert _eval("window.scrollY", settle=True)[0] == ["700"]
 
 
+def _wait_for_first_screen(bottom):
+    """Wait until the page's own observer has set the src of every image in
+    the first screen (above `bottom`, a JavaScript expression). Settle only
+    scrolls down from where it starts, so a test that moves the start below
+    the first screen must let those images load first."""
+    lines, _ = _eval(
+        "const first = () => [...document.images].filter((i) => "
+        "i.getBoundingClientRect().top < " + bottom + " && "
+        "!i.getAttribute('src')).length;"
+        "for (let n = 0; n < 100 && first(); n++)"
+        " await new Promise((r) => setTimeout(r, 50));"
+        "first()")
+    assert lines == ["0"]
+
+
 @pytest.mark.browser
 def test_smooth_scrolling_page_is_read_at_its_starting_position(open_page):
     """Review M1: CSS scroll-behavior: smooth does not animate settle's
     scrolls, so the script runs back at the start."""
     open_page("settle_smooth.html")
+    _wait_for_first_screen("innerHeight")
     _eval("window.scrollTo({top: 700, behavior: 'instant'})")
     lines, _ = _eval("window.scrollY + ',' + " + EMPTY_SRC, settle=True)
     assert lines == ['"700,0"']
@@ -128,6 +144,8 @@ def test_smooth_scrolling_page_is_read_at_its_starting_position(open_page):
 @pytest.mark.browser
 def test_smooth_scrolling_panel_is_read_at_its_starting_position(open_page):
     open_page("settle_smooth_panel.html")
+    _wait_for_first_screen(
+        "document.getElementById('panel').getBoundingClientRect().bottom")
     _eval("document.getElementById('panel').scrollTo("
           "{top: 100, behavior: 'instant'})")
     lines, _ = _eval("document.getElementById('panel').scrollTop + ',' + "
@@ -172,6 +190,8 @@ def test_selector_settles_a_scrollable_panel(open_page):
     lines, _ = _eval(EMPTY_SRC, settle=True)     # the window cannot scroll
     assert lines[0] == unscrollable_notice("the window does not scroll")
     assert int(lines[1]) > 10
+    _wait_for_first_screen(
+        "document.getElementById('panel').getBoundingClientRect().bottom")
     _eval("document.getElementById('panel').scrollTop = 100")
     lines, _ = _eval(EMPTY_SRC + " + ',' + document.getElementById('panel')"
                      ".scrollTop + ',' + window.scrollY",

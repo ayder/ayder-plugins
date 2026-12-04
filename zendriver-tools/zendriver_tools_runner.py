@@ -9,6 +9,7 @@ runs, and every problem is reported in one error, one line per problem with
 its step path and name.
 """
 import copy
+import json
 import math
 import re
 
@@ -473,3 +474,226 @@ def _normalise(script):
                 walk(step["repeat"])
     walk(script["steps"])
     return script
+
+
+# -- variables (§4.3, D46) ----------------------------------------------------
+
+class VariableError(Exception):
+    """A ${…} or for_each source that cannot be read; the message is the
+    step's failure."""
+
+
+_PART = re.compile(r"\.([A-Za-z_][A-Za-z0-9_]*)|\[(\d+)\]")
+
+
+def _kind(value):
+    if value is None:
+        return "null"
+    if isinstance(value, bool):
+        return "a boolean"
+    if isinstance(value, (int, float)):
+        return "a number"
+    if isinstance(value, str):
+        return "a string"
+    if isinstance(value, list):
+        return "a list"
+    return "an object"
+
+
+def follow(value, root, rest):
+    """The value at `root` + `rest` (".a[0].b"), starting from `value`.
+    Raises VariableError naming the path and where it stops."""
+    so_far = root
+    for m in _PART.finditer(rest):
+        key, index = m.group(1), m.group(2)
+        if key is not None:
+            if not isinstance(value, dict):
+                raise VariableError(f"{so_far}.{key} does not exist: "
+                                    f"{so_far} is {_kind(value)}")
+            if key not in value:
+                raise VariableError(f"{so_far}.{key} does not exist: "
+                                    f"{so_far} has no property {key!r}")
+            value = value[key]
+            so_far += "." + key
+        else:
+            i = int(index)
+            if not isinstance(value, list):
+                raise VariableError(f"{so_far}[{i}] does not exist: "
+                                    f"{so_far} is {_kind(value)}")
+            if i >= len(value):
+                raise VariableError(
+                    f"{so_far}[{i}] does not exist: {so_far} has "
+                    f"{len(value)} item{'' if len(value) == 1 else 's'}")
+            value = value[i]
+            so_far += f"[{i}]"
+    return value
+
+
+def script_names(script):
+    """What D46 needs to know of a validated script: every stored name in
+    script order, each loop's item name, and the names each loop collects
+    (its own and those of the loops inside it). Loops are keyed by step
+    path."""
+    stored, items, collected = [], {}, {}
+
+    def walk(steps, path, loops):
+        for i, step in enumerate(steps):
+            here = f"{path}[{i}]"
+            if "for_each" in step:
+                items[here] = step["as"]
+                collected[here] = []
+                walk(step["steps"], f"{here}.steps", loops + [here])
+            else:
+                if "as" in step and step["as"] not in stored:
+                    stored.append(step["as"])
+                    for loop in loops:
+                        collected[loop].append(step["as"])
+                if "repeat" in step:
+                    collected[here] = []
+                    walk(step["repeat"], f"{here}.repeat", loops + [here])
+                for branch in ("then", "else"):
+                    if branch in step:
+                        walk(step[branch], f"{here}.{branch}", loops)
+    walk(script["steps"], "steps", [])
+    return stored, items, collected
+
+
+class _Frame:
+    """One running loop: the current iteration's values and the lists of
+    the finished iterations."""
+
+    def __init__(self, path, collected, item_name):
+        self.path = path
+        self.collected = collected
+        self.item_name = item_name
+        self.item = None
+        self.index = -1
+        self.current = {}
+        self.lists = {name: [] for name in collected}
+
+
+class Variables:
+    """The run's variables under D46. A name lives at its home: the top
+    level, or the innermost loop around the step that sets it. Inside that
+    loop it is the current iteration's value; once the loop ends, the loop
+    stores the list of its iterations' values at its own home."""
+
+    def __init__(self, script):
+        self.stored, self.items, self.collected = script_names(script)
+        self.item_names = set(self.items.values())
+        self.top = {}
+        self.frames = []
+
+    # -- loops --
+
+    def enter_loop(self, path):
+        frame = _Frame(path, self.collected[path], self.items.get(path))
+        self.frames.append(frame)
+        return frame
+
+    def begin_iteration(self, frame, index, item=None):
+        frame.index = index
+        frame.item = item
+        frame.current = {}
+
+    def end_iteration(self, frame, discard=False):
+        """Add the iteration's values to the lists: null for a name it did
+        not set, and null for every name when it is discarded (on_error
+        continue, M7)."""
+        for name in frame.collected:
+            frame.lists[name].append(
+                None if discard else frame.current.get(name))
+        frame.current = {}
+
+    def exit_loop(self, frame):
+        assert self.frames[-1] is frame
+        self.frames.pop()
+        home = self.frames[-1].current if self.frames else self.top
+        for name in frame.collected:
+            home[name] = frame.lists[name]
+
+    def iteration(self):
+        """The running loops' indexes, outermost first; None outside."""
+        return [f.index for f in self.frames] or None
+
+    # -- values --
+
+    def set(self, name, value):
+        (self.frames[-1].current if self.frames else self.top)[name] = value
+
+    def get(self, name):
+        # The innermost running loop that collects the name holds it: only
+        # this iteration's value counts, never an older one (no carry-over,
+        # and nothing from an earlier attempt of a retried loop).
+        for frame in reversed(self.frames):
+            if frame.item_name == name:
+                return frame.item
+            if name in frame.collected:
+                if name in frame.current:
+                    return frame.current[name]
+                raise VariableError(f"{name} is not set in this iteration")
+        if name in self.top:
+            return self.top[name]
+        if name in self.item_names:
+            raise VariableError(f"{name} is a loop's item; it is set only "
+                                "inside its loop")
+        raise VariableError(f"{name} is not set; no step has stored it yet")
+
+    def read(self, expression):
+        """The value of a name or property path such as plan.selected[0]."""
+        expression = expression.strip()
+        root = _root(expression)
+        return follow(self.get(root), root, expression[len(root):])
+
+    def vars_object(self):
+        """`vars` for eval, if and until: every name set and visible here."""
+        held = [set(f.collected) for f in self.frames]
+
+        def visible(name, level):
+            return not any(name in s for s in held[level:])
+        merged = {k: v for k, v in self.top.items() if visible(k, 0)}
+        for level, frame in enumerate(self.frames):
+            merged.update({k: v for k, v in frame.current.items()
+                           if visible(k, level + 1)})
+            if frame.item_name is not None:
+                merged[frame.item_name] = frame.item
+        return merged
+
+    def lists_object(self):
+        """`lists`: for the names the running loops collect, the values of
+        their finished iterations."""
+        merged = {}
+        for frame in self.frames:
+            merged.update({k: list(v) for k, v in frame.lists.items()})
+        return merged
+
+    def output(self):
+        """The output's vars: every stored name, null when never set. Loop
+        items are not included."""
+        return {name: self.top.get(name) for name in self.stored}
+
+    # -- substitution (§4.3, U7) --
+
+    def substitute(self, text):
+        """Replace every ${…} in a string: a string value as is, any other
+        value as its JSON."""
+        def one(m):
+            value = self.read(m.group(1))
+            if isinstance(value, str):
+                return value
+            return json.dumps(value, ensure_ascii=False)
+        return PLACEHOLDER.sub(one, text)
+
+    def substitute_arguments(self, value):
+        """Substitution in every string inside webmcp_call arguments; a
+        string that is exactly one ${…} takes the value with its type."""
+        if isinstance(value, str):
+            m = PLACEHOLDER.fullmatch(value)
+            if m is not None:
+                return copy.deepcopy(self.read(m.group(1)))
+            return self.substitute(value)
+        if isinstance(value, dict):
+            return {k: self.substitute_arguments(x) for k, x in value.items()}
+        if isinstance(value, list):
+            return [self.substitute_arguments(x) for x in value]
+        return value

@@ -1,0 +1,194 @@
+"""F5 / AC-9: statements in browser_eval (spec §7). One script parameter:
+an expression or statements whose last expression is the result, top-level
+await, run exactly once, a fresh block scope every call."""
+import json
+
+import pytest
+
+import browser_tools as bt
+import zendriver_tools_state as state
+from ayder_cli.core.result import ToolError, ToolSuccess
+from zendriver_tools_format import untrusted_line
+
+pytestmark = pytest.mark.browser
+
+NO_VALUE = ("[The script's last statement has no value; end it with an "
+            "expression to return one.]")
+
+
+@pytest.fixture
+def page(fixture_server):
+    url = fixture_server + "/eval.html"
+    assert isinstance(bt.browser_open(url=url), ToolSuccess)
+    return url
+
+
+def _js(expr):
+    async def work(ctx):
+        return await state.tab.evaluate(expr)
+    return state.run_call(work, timeout_s=10)
+
+
+def _ok(script):
+    r = bt.browser_eval(script=script)
+    assert isinstance(r, ToolSuccess), (script, r)
+    return str(r).split("\n", 1)[1]
+
+
+def _fails(script):
+    r = bt.browser_eval(script=script)
+    assert isinstance(r, ToolError), (script, r)
+    assert r.category == "execution"
+    return str(r)
+
+
+def test_statements_with_const_and_top_level_await(page):
+    assert _ok("const a = await Promise.resolve(5);\nconst b = 2;\na * b") == "10"
+    assert _ok("const r = await fetch(location.href);\nr.status") == "200"
+
+
+def test_promise_rejection_and_thenable_as_the_last_value(page):
+    assert _ok("Promise.resolve(42)") == "42"
+    assert _ok("const p = Promise.resolve({a: [1]});\np") == '{"a":[1]}'
+    msg = _fails("const e = new Error('rej-marker');\nPromise.reject(e)")
+    assert msg.startswith("eval failed: ") and "rej-marker" in msg
+    assert _ok("({then(r) { r(7) }})") == "7"
+    assert _ok("Promise.resolve(window)") == '"Window"'
+
+
+@pytest.mark.parametrize("script, expected", [
+    ("42", "42"), ("1.5", "1.5"), ("'ş\\n'", '"ş\\n"'), ("true", "true"),
+    ("null", "null"), ("NaN", "null"), ("-Infinity", "null"), ("-0", "0"),
+    ("10n", '"10n"'), ("Promise.resolve(10n)", '"10n"'),
+])
+def test_primitives(page, script, expected):
+    assert _ok(script) == expected
+
+
+def test_fresh_scope_every_call(page):
+    assert _ok("const x = 1; x") == "1"
+    assert _ok("const x = 1; x") == "1"           # no redeclaration error
+    assert _ok("let pageVar = 'block'; pageVar") == '"block"'
+    assert _ok("const pageFn = 2; pageFn") == "2"
+    assert _js("[pageVar, pageFn()]") == ["page", "page-fn"]   # page intact
+
+
+def test_leading_brace_is_an_object_literal_when_it_is_one(page):
+    assert _ok("{a: 1}") == '{"a":1}'
+    assert _ok("{a: await Promise.resolve(1)}") == '{"a":1}'
+    assert _ok("{a: 1} // trailing comment") == '{"a":1}'
+    assert _ok("{ const a = 3; a }") == "3"         # a block, not an object
+
+
+def test_runs_exactly_once_even_when_it_throws(page):
+    msg = _fails("window.__n++;\nthrow new Error('boom')")
+    assert "boom" in msg
+    assert _js("window.__n") == 1
+
+
+def test_no_value_returns_null_with_the_notice(page):
+    r = bt.browser_eval(script="const x = 1;")
+    assert isinstance(r, ToolSuccess), r
+    assert str(r).split("\n") == [untrusted_line(page), NO_VALUE, "null"]
+    r = bt.browser_eval(script="void 0")
+    assert str(r).split("\n")[1:] == [NO_VALUE, "null"]
+
+
+@pytest.mark.parametrize("script, expected", [
+    ("window", "Window"),
+    ("document.body", "HTMLBodyElement body"),
+    ("document.getElementById('out')", "HTMLDivElement div#out"),
+    ("document.querySelector('iframe').contentDocument.body",
+     "HTMLBodyElement body#inner"),               # a node from another realm
+    ("document", "HTMLDocument #document"),
+    ("() => 1", "() =>"),
+    ("(a, {b} = {}) => a", "(a, {b} = {}) =>"),
+    ("(function f(a, b) { return a })", "function f(a, b)"),
+    ("(async function g() {})", "async function g()"),
+    ("Symbol('x')", "Symbol(x)"),
+    ("const o = {}; o.self = o; o", "Object"),
+])
+def test_top_level_values_json_cannot_hold_are_described(page, script, expected):
+    assert json.loads(_ok(script)) == expected
+
+
+def test_descriptions_are_at_most_200_characters(page):
+    long_fn = "(function " + "f" * 300 + "() {})"
+    text = json.loads(_ok(long_fn))
+    assert len(text) <= 200 and text.startswith("function fff")
+
+
+def test_nested_values_are_serialised_as_json_stringify_does(page):
+    assert _ok("({a: 1, f: () => 1, s: Symbol('q')})") == '{"a":1}'
+    assert _ok("[() => 1, document.body]") == "[null,{}]"
+
+
+def test_a_bare_function_declaration_has_no_value(page):
+    """Step 1.1 note 1: a declaration, unlike (function f…), has no value;
+    it becomes a page global like var (M3)."""
+    r = bt.browser_eval(script="function declared(a, b) { return a }")
+    assert str(r).split("\n")[1:] == [NO_VALUE, "null"]
+    assert _js("typeof window.declared") == "function"
+
+
+def test_syntax_errors_name_the_statement_form_line_and_column(page):
+    assert _fails("const a = 1;\nconst b = ;\na") == (
+        "eval failed: SyntaxError (read as statements, line 2, column 11): "
+        "Unexpected token ';'")
+    assert _fails("const = 1") == (
+        "eval failed: SyntaxError (read as statements, line 1, column 7): "
+        "Unexpected token '='")
+
+
+def test_top_level_return_is_a_syntax_error_and_nothing_runs(page):
+    assert _fails("window.__n++;\nreturn 1;") == (
+        "eval failed: SyntaxError (read as statements, line 2, column 1): "
+        "Illegal return statement")
+    assert _js("window.__n") == 0
+
+
+def test_brackets_that_close_the_script_early_run_nothing(page):
+    msg = _fails("}); window.__n++; (() => {")
+    assert msg.startswith("eval failed: SyntaxError (read as statements")
+    assert _js("window.__n") == 0
+
+
+def test_statements_work_with_console_capture_off(fixture_server):
+    """The compile check needs no Runtime domain, which is enabled only for
+    console capture (D25)."""
+    assert isinstance(bt.browser_open(url=fixture_server + "/eval.html",
+                                      console=False), ToolSuccess)
+    assert state.console_capture is False
+    assert _ok("const a = await Promise.resolve(2);\na + 1") == "3"
+    assert _ok("{a: 1}") == '{"a":1}'
+    assert "line 2, column 11" in _fails("const a = 1;\nconst b = ;\na")
+
+
+def test_a_thrown_syntax_error_is_a_runtime_error(page):
+    msg = _fails("throw new SyntaxError('thrown-x')")
+    assert "read as" not in msg
+    assert msg.startswith("eval failed: SyntaxError: thrown-x")
+    msg = _fails("JSON.parse('{')")
+    assert "read as" not in msg and "JSON" in msg
+
+
+def test_script_ending_in_a_line_comment(page):
+    assert _ok("1 + 1 // done") == "2"
+    assert _ok("const a = 2;\na * 3 // six") == "6"
+
+
+def test_var_and_function_declarations_become_page_globals(page):
+    """M3, documented behaviour: only const, let and class are scoped."""
+    assert _ok("var leakedVar = 1;\nfunction leakedFn() { return 2 }\n3") == "3"
+    assert _js("[typeof window.leakedVar, typeof window.leakedFn]") == \
+        ["number", "function"]
+    _ok("var pageVar = 'agent';")
+    assert _js("pageVar") == "agent"
+
+
+def test_eval_runs_on_a_csp_page_that_blocks_eval(fixture_server):
+    assert isinstance(bt.browser_open(url=fixture_server + "/csp.html"),
+                      ToolSuccess)
+    assert _js("window.__evalBlocked") == "EvalError"   # the CSP is active
+    assert _ok("window.__n++;\n({a: await Promise.resolve(1)})") == '{"a":1}'
+    assert _js("window.__n") == 1

@@ -226,14 +226,23 @@ TOOL_DEFINITIONS: Tuple[ToolDefinition, ...] = (
     ToolDefinition(
         name="browser_eval",
         description=(
-            "Evaluate a JavaScript expression once in the current page and "
-            "return its result as JSON. Promises are awaited. The result "
-            "must be JSON-serialisable."
+            "Run JavaScript once in the current page and return its result "
+            "as JSON. The script is one expression or several statements; "
+            "the value of the last expression is the result, and top-level "
+            "await works. A promise result is awaited. A script that starts "
+            "with { is an object literal when it parses as one. Declare with "
+            "const or let, which are fresh every call; var and function "
+            "declarations become page globals. A script ending in a "
+            "statement with no value (const x = 1;) returns null with a "
+            "notice. A top-level function, symbol, DOM node or circular "
+            "value returns a short description string."
         ),
         parameters=_params(
             {
                 "script": {"type": "string",
-                           "description": "JavaScript expression to evaluate."},
+                           "description": "JavaScript: an expression, or "
+                                          "statements ending in an expression "
+                                          "whose value is returned."},
                 "max_chars": _MAX_CHARS,
                 "timeout_seconds": _TIMEOUT,
                 "save_to": _SAVE_TO,

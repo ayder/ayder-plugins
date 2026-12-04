@@ -15,6 +15,7 @@ from ayder_cli.core.result import ToolError, ToolSuccess
 
 import zendriver_tools_browser as zb
 import zendriver_tools_chrome as chrome
+import zendriver_tools_eval as zeval
 import zendriver_tools_files as zf
 import zendriver_tools_process as process
 import zendriver_tools_profiles as profiles
@@ -53,7 +54,8 @@ def _save_path(save_to, project_ctx, save_in_project=False):
     return zf.resolve_save_path(save_to, project_ctx, save_in_project)
 
 
-def _deliver(fmt, url, payload, max_chars, save_path, project_ctx, tool):
+def _deliver(fmt, url, payload, max_chars, save_path, project_ctx, tool,
+             note=None):
     """The tool's output for a payload: written to save_path when given,
     otherwise fmt (format_eval or format_read) under max_chars. A payload
     over max_chars is first spilled whole to a new file named in the notice
@@ -62,15 +64,15 @@ def _deliver(fmt, url, payload, max_chars, save_path, project_ctx, tool):
     so the result of a call that ran is never lost."""
     if save_path is None:
         if len(payload) <= max_chars or project_ctx is None:
-            return fmt(url, payload, max_chars)
+            return fmt(url, payload, max_chars, note=note)
         ext = "txt" if fmt is format_read else "json"
         try:
             spill = zf.write_spill(project_ctx, tool, ext, payload,
                                    datetime.datetime.now())
         except (OSError, zf.SaveRefused) as e:
             err = getattr(e, "strerror", None) or str(e)
-            return fmt(url, payload, max_chars, spill_error=err)
-        return fmt(url, payload, max_chars, spill=spill)
+            return fmt(url, payload, max_chars, note=note, spill_error=err)
+        return fmt(url, payload, max_chars, note=note, spill=spill)
     try:
         chars, nbytes = zf.write_new(save_path, payload)
     except OSError as e:
@@ -341,17 +343,15 @@ def browser_eval(script=None, max_chars=20000, timeout_seconds=30,
         return _err(e)
     from zendriver.core.connection import ProtocolException
 
-    wrapped = ("(async () => { const v = await (" + script + ");"
-               " const s = JSON.stringify(v);"
-               " if (s === undefined) throw new Error('result is not JSON-serialisable');"
-               " return s; })()")
-
     async def work(ctx):
-        return await state.tab.evaluate(wrapped, await_promise=True)
+        from zendriver import cdp
+        return await zeval.evaluate(state.tab, cdp, script)
 
     try:
-        json_text = state.run_call(work, timeout_s=timeout_seconds)
+        json_text, notice = state.run_call(work, timeout_s=timeout_seconds)
         url = state.run_call(_current_url, timeout_s=10)
+    except zeval.EvalFailed as e:
+        return ToolError(f"eval failed: {e}", "execution")
     except ProtocolException as e:
         detail = e.args[0] if e.args else None
         msg = getattr(detail, "text", None) or str(e)
@@ -362,7 +362,8 @@ def browser_eval(script=None, max_chars=20000, timeout_seconds=30,
     except Exception as e:
         return _map_error(e)
     return ToolSuccess(_deliver(format_eval, url, json_text, max_chars,
-                                save_path, project_ctx, "browser_eval"))
+                                save_path, project_ctx, "browser_eval",
+                                note=notice))
 
 
 async def _current_url(ctx):

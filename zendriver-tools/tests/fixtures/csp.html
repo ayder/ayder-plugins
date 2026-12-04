@@ -1,0 +1,12 @@
+<!doctype html>
+<html>
+<head><title>CSP Page</title>
+<meta http-equiv="Content-Security-Policy" content="script-src 'self' 'unsafe-inline'">
+<script>
+window.__n = 0;
+try { eval("1"); window.__evalBlocked = false; }
+catch (e) { window.__evalBlocked = e.name; }
+</script>
+</head>
+<body>csp</body>
+</html>

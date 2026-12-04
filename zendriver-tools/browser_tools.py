@@ -168,6 +168,8 @@ def _missing_driver(exc):
 
 
 def _map_error(exc):
+    if isinstance(exc, state.TabClosed):
+        return ToolError(str(exc), "execution")
     if _missing_driver(exc):
         return ToolError(MISSING_DRIVER, "execution")
     if not isinstance(exc, BrowserLost):
@@ -450,8 +452,8 @@ def browser_console(clear=True, capture=None, timeout_seconds=30):
                     await zb.settle_replay(ctx.deadline)
                 else:
                     await zb.disable_capture(state.tab)
-                state.current().console_capture = capture
-        ts = state.current()
+                state.acting().console_capture = capture
+        ts = state.acting()
         entries = list(ts.console_buffer)
         dropped = (ts.console_dropped, ts.console_buffer.maxlen)
         if clear:
@@ -508,7 +510,7 @@ def browser_tabs(switch_to=None, timeout_seconds=30):
                 raise v.ValidationError(
                     f"no open tab has the id {switch_to!r}; the open tabs "
                     f"are {', '.join(state.tabs)}")
-            state.current_id = ts.id
+            state.make_current(ts)
             await zb.activate(ts)
         rows = []
         for ts in state.tabs.values():
@@ -519,7 +521,7 @@ def browser_tabs(switch_to=None, timeout_seconds=30):
         return rows
 
     try:
-        rows = state.run_call(work, timeout_s=timeout_seconds)
+        rows = state.run_call(work, timeout_s=timeout_seconds, pin=False)
     except Exception as e:
         return _map_error(e)
     return ToolSuccess(zf.replace_surrogates("\n".join([TABS_HEADER] + rows)))
@@ -556,7 +558,7 @@ def browser_close(tab=None, timeout_seconds=30):
         return f"tab {tab} closed; the current tab is {now.id}"
 
     try:
-        text = state.run_call(work, timeout_s=timeout_seconds)
+        text = state.run_call(work, timeout_s=timeout_seconds, pin=False)
     except Exception as e:
         return _map_error(e)
     return ToolSuccess(text)
@@ -823,3 +825,25 @@ def browser_run(script=None, script_path=None, max_chars=20000,
             lines.append(f"[The partial output (vars collected so far, "
                          f"errors, error) is in {where}.]")
     return ToolError(zf.replace_surrogates("\n".join(lines)), "execution")
+
+
+def _with_tab_notice(tool):
+    """D50: when the current tab closed by itself and another became
+    current, the next tool's output starts with a notice saying so."""
+    @functools.wraps(tool)
+    def wrapper(*args, **kwargs):
+        result = tool(*args, **kwargs)
+        notice = state.tab_notice
+        if notice is None:
+            return result
+        state.tab_notice = None
+        text = f"{notice}\n{result}"
+        if isinstance(result, ToolError):
+            return ToolError(text, result.category)
+        return ToolSuccess(text)
+    return wrapper
+
+
+for _name in [n for n in list(globals()) if n.startswith("browser_")
+              and callable(globals()[n])]:
+    globals()[_name] = _with_tab_notice(globals()[_name])

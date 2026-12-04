@@ -13,6 +13,7 @@ released by the cleanup worker's outcome, never by the unwinding call.
 import asyncio
 import atexit
 import concurrent.futures
+import sys
 import threading
 import time
 from collections import deque
@@ -48,7 +49,29 @@ class DeadlineExpired(Exception):
         self.limit = None
 
 
+class TabClosed(Exception):
+    """The tab a call acts on closed during the call (D50). `now` is the
+    current tab's id afterwards, None when it was the last tab and the
+    browser stopped."""
+
+    def __init__(self, closed, now):
+        self.closed = closed
+        self.now = now
+        if now is None:
+            text = (f"tab {closed} closed during the call; it was the last "
+                    "tab, so the browser stopped. Call browser_open to start "
+                    "a browser.")
+        else:
+            text = (f"tab {closed} closed during the call; the current tab "
+                    f"is now {now}")
+        super().__init__(text)
+
+
 current_call = None     # the CallCtx holding the lock, if any
+
+# Set when the current tab closed by itself between calls and another tab
+# became current (D50); the next tool's output starts with it.
+tab_notice = None
 
 CONSOLE_MAX_ENTRIES = 500
 
@@ -91,7 +114,7 @@ tabs = {}               # tab id ("t1", …) -> TabState, in opening order
 current_id = None       # the id of the tab every tool acts on
 _next_tab = 1           # ids are never reused within a browser's lifetime
 
-# Read-only views of the current tab's state, for code and tests that read
+# Read-only views of the acting tab's state, for code and tests that read
 # state.tab and the rest. Writes go through a TabState.
 _TAB_VIEWS = {
     "tab": lambda ts: ts.tab,
@@ -106,7 +129,7 @@ def __getattr__(name):
     view = _TAB_VIEWS.get(name)
     if view is None:
         raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
-    ts = current()
+    ts = acting()
     if ts is None:
         if name == "console_buffer":
             return deque(maxlen=CONSOLE_MAX_ENTRIES)
@@ -119,6 +142,26 @@ def __getattr__(name):
 def current():
     """The current tab's TabState, or None with no browser."""
     return tabs.get(current_id)
+
+
+def acting():
+    """The tab this call acts on (D50): the one that was current when the
+    call started, kept even if another tab becomes current meanwhile, so
+    nothing is done on a tab the agent did not choose. Outside a call, or
+    in a call that started with no tab, the current tab."""
+    call = current_call
+    if call is not None and call.ts is not None:
+        return call.ts
+    return current()
+
+
+def make_current(ts):
+    """Make ts the current tab on purpose (a new tab, switch_to, a close):
+    the running call acts on it from here on."""
+    global current_id
+    current_id = ts.id
+    if current_call is not None and current_call.pins:
+        current_call.ts = ts
 
 
 def add_tab(tab, capture=False):
@@ -151,7 +194,8 @@ def tab_state(connection):
 
 
 def _forget_tabs():
-    global current_id, _next_tab, console_max_entries
+    global current_id, _next_tab, console_max_entries, tab_notice
+    tab_notice = None
     tabs.clear()
     current_id = None
     _next_tab = 1
@@ -215,6 +259,11 @@ def clear_browser():
     webmcp_response_event = None
 
 
+# How long a lost connection waits for Chrome to report that the call's
+# tab closed (D50).
+TAB_CLOSE_WAIT = 1.0
+
+
 class CallCtx:
     """Per-call record. Cleanup reads ONLY this record, so a queued or
     reused-browser call can never clean up an existing browser."""
@@ -228,6 +277,38 @@ class CallCtx:
         self.throwaway = False
         # What the call is waiting for, named in its deadline message.
         self.waiting = None
+        # The tab the call acts on (D50), taken when it starts.
+        self.ts = None
+        self.pins = True
+        # The task a closed tab cancels: the call's work, or in browser_run
+        # the running step's (None between steps).
+        self.target = None
+        # (closed id, current id or None) once the call's tab closed.
+        self.tab_closed = None
+        # The browser's stop, when the call's tab was the last one.
+        self.stopping = None
+
+    async def tab_closed_after(self, exc):
+        """After the work failed with `exc`: True when the call's tab
+        closed. A command pending on a closing tab fails ("target session
+        was detached") before Chrome reports the close, so a lost
+        connection waits up to TAB_CLOSE_WAIT for the report."""
+        if self.tab_closed is not None:
+            return True
+        actions = sys.modules.get("zendriver_tools_actions")
+        if (self.ts is None or actions is None
+                or not actions.lost_connection(exc)):
+            return False
+        end = time.monotonic() + TAB_CLOSE_WAIT
+        while self.tab_closed is None and time.monotonic() < end:
+            await asyncio.sleep(0.05)
+        return self.tab_closed is not None
+
+    def tab_gone(self, now):
+        """The call's tab closed: record it and stop the work on it."""
+        self.tab_closed = (self.ts.id, now)
+        if self.target is not None and not self.target.done():
+            self.target.cancel()
 
 
 def ensure_loop():
@@ -248,19 +329,19 @@ def ensure_loop():
 
 
 def run_call(work, *, timeout_s, startup=False, cleanup=None,
-             limit="timeout_seconds"):
+             limit="timeout_seconds", pin=True):
     """run_call, with a DeadlineExpired labelled by the parameter that set
     timeout_s (`limit`; None for a fixed deadline)."""
     try:
         return _run_call(work, timeout_s=timeout_s, startup=startup,
-                         cleanup=cleanup)
+                         cleanup=cleanup, pin=pin)
     except DeadlineExpired as exc:
         if exc.limit is None:
             exc.limit = (limit, timeout_s)
         raise
 
 
-def _run_call(work, *, timeout_s, startup=False, cleanup=None):
+def _run_call(work, *, timeout_s, startup=False, cleanup=None, pin=True):
     """Run one tool's driver work on the private loop under the lock.
     The deadline is absolute from tool entry; the extra 10 s grace applies
     only to a call that actually began a launch. `cleanup(ctx, end)` reaps a
@@ -272,6 +353,9 @@ def _run_call(work, *, timeout_s, startup=False, cleanup=None):
     if time.monotonic() >= deadline:
         raise DeadlineExpired("the call could not start")
     ctx = CallCtx(deadline)
+    # A call that acts on a tab keeps it (D50); browser_tabs and
+    # browser_close manage tabs and act on none (pin=False).
+    ctx.pins = pin
     lp = ensure_loop()
     fut = asyncio.run_coroutine_threadsafe(
         _guarded(work, ctx, deadline + 10.0, startup, cleanup), lp)
@@ -304,13 +388,30 @@ async def _guarded(work, ctx, cleanup_end, startup, cleanup):
     ctx.waiting = None
     global current_call
     current_call = ctx
+    ctx.ts = current() if ctx.pins else None
     ownership_transferred = False
     try:
         remaining = ctx.deadline - time.monotonic()
         if remaining <= 0:
             raise DeadlineExpired("another browser call was still running")
         try:
-            return await asyncio.wait_for(work(ctx), remaining)
+            # The work runs as its own task, so a tab that closes under it
+            # can stop it (D50).
+            task = asyncio.ensure_future(work(ctx))
+            ctx.target = task
+            try:
+                return await asyncio.wait_for(task, remaining)
+            except asyncio.CancelledError:
+                me = asyncio.current_task()
+                if ctx.tab_closed is None or me.cancelling():
+                    raise
+                await _wait_stop(ctx)
+                raise TabClosed(*ctx.tab_closed) from None
+            except Exception as exc:
+                if not await ctx.tab_closed_after(exc):
+                    raise
+                await _wait_stop(ctx)
+                raise TabClosed(*ctx.tab_closed) from None
         except BaseException:
             if startup and ctx.launch_began:
                 global cleanup_pending
@@ -335,6 +436,16 @@ async def _guarded(work, ctx, cleanup_end, startup, cleanup):
             current_call = None
         if not ownership_transferred:
             _lock.release()
+
+
+async def _wait_stop(ctx):
+    """The call's tab was the last one: wait for the browser to stop, so
+    the next call starts a fresh one."""
+    if ctx.stopping is not None:
+        try:
+            await asyncio.wait_for(asyncio.shield(ctx.stopping), 15)
+        except Exception:
+            pass
 
 
 def _finish_cleanup(exec_fut):

@@ -12,5 +12,11 @@
 <a id="marker" href="console_marker.html?m=popup" target="_blank">marker</a>
 <button id="popup" onclick="window.open('tabs_popup.html')">popup</button>
 <button id="popup-auto" onclick="window.open('tabs_popup.html?auto')">auto</button>
+<!-- A popup that closes itself after ?ms= (D50), and what a call that
+     wrongly carried on in this tab would use: it records every use. -->
+<button id="closer" onclick="window.open('tabs_closer.html?ms=' + this.dataset.ms)"
+        data-ms="1500">closer</button>
+<button id="go" onclick="window.__go = (window.__go || 0) + 1">go</button>
+<input id="q" type="text">
 </body>
 </html>

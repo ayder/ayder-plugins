@@ -616,7 +616,7 @@ async def navigate_work(ctx, url, profile=None, headless=None, console=None,
             await enable_capture(state.tab, discard=True)
         else:
             await disable_capture(state.tab)
-    state.current().console_capture = new_capture
+    state.acting().console_capture = new_capture
     return await _navigate_current(ctx, url)
 
 
@@ -639,10 +639,18 @@ async def sync_tabs():
         if ts.tab.target_id not in pages:
             now = state.remove_tab(ts)
             if now is not None:
+                # The current tab closed by itself; this listing call shows
+                # it, and acts on the new current tab (D50).
+                state.tab_notice = _changed_notice(ts.id, now.id)
+                state.make_current(now)
                 await activate(now)
     for info in pages.values():
         await adopt(info)
     return pages
+
+
+def _changed_notice(closed, now):
+    return f"[The current tab {closed} closed; the current tab is now {now}.]"
 
 
 # Tabs this plugin is creating (new_tab_work): their Target.targetCreated
@@ -740,11 +748,26 @@ async def _on_target_destroyed(event):
                if t.tab.target_id == event.target_id), None)
     if ts is None:
         return
+    # A call acting on this tab fails, naming both tabs, instead of going
+    # on in another tab (D50).
+    call = state.current_call
+    if call is None or call.ts is not ts:
+        call = None
     try:
         if list(state.tabs) == [ts.id]:
-            await stop_browser(time.monotonic() + SELF_CLOSE_SECONDS)
+            stop = asyncio.ensure_future(
+                stop_browser(time.monotonic() + SELF_CLOSE_SECONDS))
+            if call is not None:
+                call.stopping = stop
+                call.tab_gone(None)
+            await stop
             return
         now = state.remove_tab(ts)
+        if call is not None:
+            call.tab_gone(state.current_id)
+        elif now is not None:
+            # Between calls: the next tool's output says so (D50).
+            state.tab_notice = _changed_notice(ts.id, now.id)
         if now is not None:
             await activate(now)
     except Exception:
@@ -765,6 +788,7 @@ async def close_tab(ts, deadline):
         cdp.target.close_target(ts.tab.target_id))
     now = state.remove_tab(ts)
     if now is not None:
+        state.make_current(now)
         await activate(now)
     return state.current()
 
@@ -794,7 +818,7 @@ async def new_tab_work(ctx, url, profile=None, headless=None, console=None,
     await setup_device(tab, state.device_setting)
     if state.webmcp_setting:
         await setup_webmcp(tab)
-    state.current_id = ts.id
+    state.make_current(ts)
     await activate(ts)
     return await _navigate_current(ctx, url)
 
@@ -855,7 +879,7 @@ async def _launch(ctx, url, profile, headless, console, webmcp, device):
                 raise state.DeadlineExpired("no tab appeared")
             await asyncio.sleep(0.05)
     ts = state.add_tab(tab, capture)
-    state.current_id = ts.id
+    state.make_current(ts)
     # Tabs the page opens are registered as they appear (spec §8.1).
     from zendriver import cdp
     b.connection.add_handler(cdp.target.TargetCreated, _on_target_created)

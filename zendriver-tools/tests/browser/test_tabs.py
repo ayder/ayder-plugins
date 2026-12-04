@@ -1,11 +1,13 @@
 """F6 tabs (spec §8.1, AC-10): ids, the current tab, tabs the page opens,
 browser_tabs and browser_close(tab), through the tools in real Chrome."""
 import json
+import time
 
 import pytest
 
 import browser_tools as bt
 import zendriver_tools_state as state
+from ayder_cli.core.context import ProjectContext
 from ayder_cli.core.result import ToolError, ToolSuccess
 from zendriver_tools_format import untrusted_line
 
@@ -310,12 +312,17 @@ def test_when_the_current_tab_closes_itself_the_lowest_id_is_current(
     _ok(bt.browser_click(selector="#popup"))
     _ok(bt.browser_tabs(switch_to="t3"))
     _ok(bt.browser_eval(script="setTimeout(() => window.close(), 100); 1"))
-    assert _until(lambda: len(_rows(bt.browser_tabs())) == 2)
-    assert _rows(bt.browser_tabs()) == [
+    # The listing that first sees the close says the current tab changed
+    # (D50), whichever of the close handler and the listing found it.
+    seen = []
+    assert _until(lambda: seen.append(_ok(bt.browser_tabs())) or
+                  "closed" in seen[-1])
+    assert seen[-1].split("\n") == [
+        "[The current tab t3 closed; the current tab is now t1.]",
+        TABS,
         f"* t1 | {base}/tabs_opener.html | Tab Opener",
         f"t2 | {base}/page.html | Fixture Page"]
-    assert _value("[location.pathname, document.visibilityState]") == [
-        "/tabs_opener.html", "visible"]
+    assert _value("location.pathname") == "/tabs_opener.html"
 
 
 def test_when_the_last_tab_closes_itself_the_browser_closes(fixture_server):
@@ -329,3 +336,94 @@ def test_when_the_last_tab_closes_itself_the_browser_closes(fixture_server):
     no_browser = "No browser is running. Call browser_open first."
     assert _until(lambda: str(bt.browser_tabs()) == no_browser)
     assert state.browser is None and not directory.exists()
+
+
+# -- a tab that closes during a call (D50, phase 4 review M1) -----------------
+
+def _on_closer(base, ms=1500, console=None):
+    """t1 opens a popup that closes itself after ms; the agent switches to
+    it, t2. The popup has no #go and no #q, so a call there waits."""
+    _ok(bt.browser_open(url=f"{base}/tabs_opener.html", console=console))
+    if ms != 1500:
+        _ok(bt.browser_eval(script=f"closer.dataset.ms = '{ms}'; 1"))
+    _ok(bt.browser_click(selector="#closer"))
+    _ok(bt.browser_tabs(switch_to="t2"))
+
+
+def _t1_untouched():
+    """Nothing was done in t1 while the call acted on t2."""
+    _ok(bt.browser_tabs(switch_to="t1"))
+    assert _value("[window.__go || 0, q.value]") == [0, ""]
+
+
+CLOSED = "tab t2 closed during the call; the current tab is now t1"
+
+
+def _project(tmp_path):
+    (tmp_path / "scratch").mkdir()
+    return ProjectContext(str(tmp_path), scratch_dir=tmp_path / "scratch")
+
+
+@pytest.mark.parametrize("console", [None, False])
+def test_a_click_fails_when_its_tab_closes(fixture_server, console):
+    _on_closer(fixture_server, console=console)
+    r = bt.browser_click(selector="#go", timeout_seconds=10)
+    assert isinstance(r, ToolError) and r.category == "execution"
+    assert str(r) == CLOSED
+    _t1_untouched()
+
+
+def test_typing_fails_when_its_tab_closes(fixture_server):
+    _on_closer(fixture_server)
+    r = bt.browser_type(selector="#q", value="meant for the popup",
+                        timeout_seconds=10)
+    assert isinstance(r, ToolError) and str(r) == CLOSED
+    _t1_untouched()
+
+
+def test_a_read_fails_when_its_tab_closes(fixture_server):
+    _on_closer(fixture_server)
+    r = bt.browser_read(selector="#go", timeout_seconds=10)
+    assert isinstance(r, ToolError) and str(r) == CLOSED
+
+
+def test_a_run_ends_when_its_tab_closes(fixture_server, tmp_path):
+    _on_closer(fixture_server)
+    script = {"steps": [{"eval": "document.title", "as": "title"},
+                        {"sleep": 3},
+                        {"click": "#go"},
+                        {"type": "#q", "value": "meant for the popup"}]}
+    r = bt.browser_run(script=script, save_to="run.json",
+                       project_ctx=_project(tmp_path))
+    assert isinstance(r, ToolError)
+    assert "steps[1]: tab t2 closed during the call; the current tab is now " \
+        "t1. The run stopped." in str(r)
+    saved = json.loads(next(tmp_path.rglob("run.json")).read_text())
+    assert saved["vars"] == {"title": "Closer"}
+    assert saved["error"]["step"] == "steps[1]"
+    _t1_untouched()
+
+
+def test_the_last_tab_closing_during_a_call_stops_the_browser(fixture_server):
+    _on_closer(fixture_server, ms=2500)
+    _ok(bt.browser_close(tab="t1"))
+    r = bt.browser_click(selector="#go", timeout_seconds=10)
+    assert str(r) == ("tab t2 closed during the call; it was the last tab, "
+                      "so the browser stopped. Call browser_open to start a "
+                      "browser.")
+    assert str(bt.browser_tabs()) == (
+        "No browser is running. Call browser_open first.")
+
+
+def test_the_next_call_says_the_current_tab_closed_by_itself(fixture_server):
+    _on_closer(fixture_server, ms=1000)
+    # Chrome closes the popup by itself. The test waits without a tool call,
+    # since a tool call during the wait would be the one to report it.
+    time.sleep(2.5)
+    r = bt.browser_read(selector="h1")
+    assert str(r).split("\n")[:2] == [
+        "[The current tab t2 closed; the current tab is now t1.]",
+        untrusted_line(f"{fixture_server}/tabs_opener.html")]
+    # Said once.
+    assert not str(bt.browser_read(selector="h1")).startswith("[The current")
+

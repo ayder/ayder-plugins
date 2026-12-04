@@ -909,6 +909,10 @@ class Runner:
 
     async def run(self):
         """Returns the output object (§4.5)."""
+        # A tab that closes stops the running step's task, not the run's
+        # (D50): the run then ends with its output, as for a lost browser.
+        if state.current_call is not None:
+            state.current_call.target = None
         error = None
         try:
             await self._steps(self.script["steps"], "steps")
@@ -939,7 +943,9 @@ class Runner:
     # -- failures --
 
     async def _url(self):
-        if state.tab is None or _lost_browser() is not None:
+        call = state.current_call
+        if (state.tab is None or _lost_browser() is not None
+                or (call is not None and call.tab_closed is not None)):
             return None
         try:
             return await asyncio.wait_for(
@@ -961,6 +967,26 @@ class Runner:
         return await self._failed(
             step, path, f"Chrome is no longer running{how}; the run stopped. "
             "Call browser_open to start a browser again.", ends="browser")
+
+    async def _tab_failed(self, step, path):
+        """D50: the tab the run acts on closed. The run ends, as for a lost
+        browser (D49); nothing is done on another tab."""
+        call = state.current_call
+        closed, now = call.tab_closed
+        if call.stopping is not None:
+            # It was the last tab: wait for the browser to stop.
+            try:
+                await asyncio.wait_for(asyncio.shield(call.stopping), 15)
+            except Exception:
+                pass
+        if now is None:
+            text = (f"tab {closed} closed during the call; it was the last "
+                    "tab, so the browser stopped. The run stopped. Call "
+                    "browser_open to start a browser.")
+        else:
+            text = (f"tab {closed} closed during the call; the current tab "
+                    f"is now {now}. The run stopped.")
+        return await self._failed(step, path, text, ends="browser")
 
     def _limit_failure_kind(self, limit, path):
         """What a deadline ends: the run, a container, or only the step."""
@@ -986,6 +1012,9 @@ class Runner:
     async def _check_start(self, step, path):
         """Before a step starts: Chrome still running, and every deadline in
         force (the run's, each enclosing container's) still ahead."""
+        call = state.current_call
+        if call is not None and call.tab_closed is not None:
+            raise await self._tab_failed(step, path)
         code = _lost_browser()
         if code is not None:
             raise await self._browser_failed(step, path, code)
@@ -1073,15 +1102,27 @@ class Runner:
                     key=lambda x: x[0])
         deadline = limit[0]
         state.waiting(None)
+        call = state.current_call
+        # The step runs as its own task, which a closing tab stops (D50).
+        task = asyncio.ensure_future(act(deadline))
+        if call is not None:
+            call.target = task
         try:
             # Exactly the deadline (review L1): the actions that wait check
             # it themselves, and a call that does not return is cut off.
             return await asyncio.wait_for(
-                act(deadline), max(0.0, deadline - time.monotonic()))
+                task, max(0.0, deadline - time.monotonic()))
+        except asyncio.CancelledError:
+            if (call is None or call.tab_closed is None
+                    or asyncio.current_task().cancelling()):
+                raise
+            raise await self._tab_failed(step, path) from None
         except StepFailed:
             raise
         except (state.DeadlineExpired, asyncio.TimeoutError,
                 _BrowserLost, Exception) as e:
+            if call is not None and await call.tab_closed_after(e):
+                raise await self._tab_failed(step, path) from None
             code = await _lost_browser_after(e)
             if code is not None:
                 raise await self._browser_failed(step, path, code) from None
@@ -1094,6 +1135,9 @@ class Runner:
             raise await self._failed(
                 step, path, self._deadline_message(limit, path, detail),
                 ends=self._limit_failure_kind(limit, path)) from None
+        finally:
+            if call is not None:
+                call.target = None
 
     async def _act(self, step, path, action, deadline):
         sub = self.vars.substitute

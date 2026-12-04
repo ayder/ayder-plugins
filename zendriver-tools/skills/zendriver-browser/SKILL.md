@@ -144,7 +144,7 @@ Any step may add `as` (store its result under that name), `name` (quoted in erro
 - `$${` writes a literal `${`: `"value": "echo $${HOME}"` types `echo ${HOME}`.
 - Inside `eval`, `if` and `until`, read values as `vars.name`, never `${name}`: page data must not change a script. A JavaScript template literal such as `` `${a.href}` `` is fine, as long as `a` is not also a stored name.
 - Your script runs in the page's world, so on an untrusted page the values in `vars` that it uses may be seen by the page.
-- Every name in `${…}` must be one a step stores, or the item of a loop around the step; a typing mistake is caught before the run.
+- Every name in `${…}` must be one a step stores, the item of a loop around the step, or the item of a loop that ran before the step (after its loop, the item name is the list of its items); a typing mistake is caught before the run.
 
 **Loops.**
 - `for_each` takes a stored list, a property path to one (`"for_each": "plan.selected"`), or a literal list. Inside, the item is `${item}` and `vars.item`.

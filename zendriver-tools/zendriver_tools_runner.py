@@ -115,6 +115,7 @@ class _Checker:
         # it are done.
         self.position = 0
         self.set_at = {}       # name -> the earliest position it is set
+        self.item_set_at = {}  # item name -> the earliest end of its loop
 
 
     def problem(self, where, message):
@@ -138,10 +139,13 @@ class _Checker:
             self._step(step, path, level, loops)
         finally:
             a = step.get("as")
-            if (isinstance(a, str) and IDENTIFIER.match(a)
-                    and "for_each" not in step):
+            if isinstance(a, str) and IDENTIFIER.match(a):
                 done = self.position + 0.5
-                self.set_at[a] = min(self.set_at.get(a, done), done)
+                if "for_each" in step:
+                    self.item_set_at[a] = min(
+                        self.item_set_at.get(a, done), done)
+                else:
+                    self.set_at[a] = min(self.set_at.get(a, done), done)
 
     def _step(self, step, path, level, loops):
         name = step.get("name")
@@ -471,8 +475,12 @@ class _Checker:
                                  f'"{name}" before this one')
                 continue
             if name in item_names:
-                self.problem(where, f"{what}: {name} is the item of a loop "
-                             "that does not contain this step")
+                # After its loop, the item name is the list of its items
+                # (D53).
+                if self.item_set_at.get(name, position) >= position:
+                    self.problem(where, f"{what}: {name} is the item of a "
+                                 "loop that has not run yet here; move this "
+                                 f'step after the for_each with as "{name}"')
             else:
                 self.problem(where, f"{what}: {name} is not the as name of "
                              "any step or loop")
@@ -484,13 +492,9 @@ class _Checker:
                                  f"substitution; use vars.{name} inside "
                                  f"{key} scripts, or rename the script's own "
                                  "variable")
-        if result is not None and result not in stored_names:
-            if result in item_names:
-                self.problem("result", f'result "{result}" names a loop\'s '
-                             "item, which is set only inside its loop")
-            else:
-                self.problem("result", f'result "{result}" names no step\'s '
-                             "as")
+        if (result is not None and result not in stored_names
+                and result not in item_names):
+            self.problem("result", f'result "{result}" names no step\'s as')
 
 
 KEYS = (set(COMMON) | {"navigation_start_seconds"}
@@ -641,7 +645,15 @@ def script_names(script):
         for i, step in enumerate(steps):
             here = f"{path}[{i}]"
             if "for_each" in step:
-                items[here] = step["as"]
+                # The item name has the loop as its home (D53): after the
+                # loop it is the list of items, which enclosing loops collect.
+                item = step["as"]
+                items[here] = item
+                if item not in stored:
+                    stored.append(item)
+                for loop in loops:
+                    if item not in collected[loop]:
+                        collected[loop].append(item)
                 collected[here] = []
                 walk(step["steps"], f"{here}.steps", loops + [here])
             else:
@@ -671,6 +683,9 @@ class _Frame:
         self.index = -1
         self.current = {}
         self.lists = {name: [] for name in collected}
+        if item_name is not None:
+            # The items of the finished iterations (D53).
+            self.lists[item_name] = []
         # While a repeat's until runs: whether the iteration that just
         # finished is discarded (it counts in `lists`, review L6), else None.
         self.finishing = None
@@ -707,6 +722,10 @@ class Variables:
         for name in frame.collected:
             frame.lists[name].append(
                 None if discard else frame.current.get(name))
+        if frame.item_name is not None:
+            # A failed iteration keeps its item, so errors map to items
+            # (D53).
+            frame.lists[frame.item_name].append(frame.item)
         frame.current = {}
 
     def exit_loop(self, frame):
@@ -715,6 +734,10 @@ class Variables:
         home = self.frames[-1].current if self.frames else self.top
         for name in frame.collected:
             home[name] = frame.lists[name]
+        if frame.item_name is not None:
+            # After the loop, its item name is the list of its items; a
+            # later sibling loop with the same name replaces it (D53).
+            home[frame.item_name] = frame.lists[frame.item_name]
 
     def iteration(self):
         """The running loops' indexes, outermost first; None outside."""
@@ -744,8 +767,8 @@ class Variables:
         if name in self.top:
             return self.top[name]
         if name in self.item_names:
-            raise VariableError(f"{name} is a loop's item; it is set only "
-                                "inside its loop")
+            raise VariableError(f"{name} is not set yet: it is a loop's "
+                                "item, set once that loop has run")
         raise VariableError(f"{name} is not set; no step has stored it yet")
 
     def read(self, expression):
@@ -783,8 +806,8 @@ class Variables:
         return merged
 
     def output(self):
-        """The output's vars: every stored name, null when never set. Loop
-        items are not included."""
+        """The output's vars: every stored name, loop item names included
+        (D53), null when never set."""
         return {name: self.top.get(name) for name in self.stored}
 
     # -- substitution (§4.3, U7) --

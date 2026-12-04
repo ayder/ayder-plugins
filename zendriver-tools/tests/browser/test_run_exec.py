@@ -304,7 +304,9 @@ def test_a_failure_stops_the_run_and_keeps_what_was_collected(
     assert partial["vars"] == {
         "links": [f"{base}/run_item.html?n={n}" for n in (1, 2, 3)],
         "title": ["Item 1", "Item 2"], "price": [True, None],
-        "after": ["after", None]}
+        "after": ["after", None],
+        # The items up to the failing one (D53).
+        "link": [f"{base}/run_item.html?n={n}" for n in (1, 2)]}
     assert partial["result"] is None
     assert text.split("\n")[2].startswith(
         f"browser_run stopped at steps[2].steps[2] (price), iteration [1], "
@@ -359,7 +361,9 @@ def test_loop_names_are_per_iteration_and_lists_after(fixture_server, pctx):
         "seen": [["run_item.html?n=1", []],
                  ["run_item.html?n=3", ["run_item.html?n=1"]]],
         "words": [["Item", "1"], ["Item", "3"]],
-        "upper": [["ITEM", "1"], ["ITEM", "3"]]}
+        "upper": [["ITEM", "1"], ["ITEM", "3"]],
+        # The item names after their loops (D53).
+        "n": [1, 3], "w": [["Item", "1"], ["Item", "3"]]}
 
 
 def test_a_name_not_set_in_this_iteration_fails_the_step(fixture_server,
@@ -440,7 +444,8 @@ def test_result_picks_a_variable(fixture_server, pctx):
         {"for_each": [1, 2], "as": "n", "steps": [
             {"as": "double", "eval": "vars.n * 2"}]}], result="double"))
     assert out == {"result": [2, 4],
-                   "vars": {"heading": "Products", "double": [2, 4]},
+                   "vars": {"heading": "Products", "double": [2, 4],
+                            "n": [1, 2]},
                    "errors": [], "notices": [], "error": None}
 
 
@@ -616,7 +621,7 @@ def test_outside_its_container_the_deadline_is_an_ordinary_failure(
     assert [e["step"] for e in out["errors"]] == ["steps[1].steps[0].then[0]"] * 2
     for e in out["errors"]:
         _container_deadline(e["message"], "steps[1].steps[0]", 1)
-    assert out["vars"] == {"after": [None, None], "second": 2}
+    assert out["vars"] == {"after": [None, None], "second": 2, "n": [1, 2]}
 
 
 def test_an_eval_step_gets_exactly_its_timeout(fixture_server, pctx):
@@ -780,7 +785,7 @@ def test_a_name_set_in_some_iterations_is_null_in_the_others(fixture_server,
     assert out["vars"] == {
         "before": [["undefined", []], ["undefined", [None]],
                    ["undefined", [None, True]]],
-        "extra": [None, True, None]}
+        "extra": [None, True, None], "n": [1, 2, 3]}
 
 
 def test_a_retried_loop_starts_again_without_its_old_values(fixture_server,
@@ -800,7 +805,7 @@ def test_a_retried_loop_starts_again_without_its_old_values(fixture_server,
              {"if": "vars.n === 2", "then": [{"eval": fail_once}]}]},
     ]))
     assert out["vars"] == {"seen": [["undefined", 0], ["undefined", 1]],
-                           "row": [10, 20]}
+                           "row": [10, 20], "n": [1, 2]}
     assert out["errors"] == []
     assert not any("iterations failed" in n for n in notes), notes
 

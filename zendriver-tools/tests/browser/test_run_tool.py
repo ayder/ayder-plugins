@@ -66,7 +66,9 @@ def expected_output(base):
     result = {"items": 3, "products": products}
     return {
         "result": result,
-        "vars": {"plan": plan, "products": products, "result": result},
+        "vars": {"plan": plan, "products": products, "result": result,
+                 # The loop's items, the failed iteration's included (D53).
+                 "item": plan["selected"]},
         "errors": [{
             "step": "steps[2].steps[1]", "name": None, "iteration": [1],
             "tab": "t1",

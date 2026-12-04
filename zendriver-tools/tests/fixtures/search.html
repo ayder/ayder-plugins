@@ -1,0 +1,27 @@
+<!doctype html>
+<html>
+<head><title>Search Box</title></head>
+<body>
+<!-- No form and no button: the box searches only on a trusted Enter, as a
+     site that ignores synthetic events does. -->
+<input id="q" autocomplete="off">
+<input id="thief" autocomplete="off">
+<input id="other">
+<input id="short" maxlength="3">
+<script>
+window.__enters = 0;
+document.addEventListener("keydown", function (e) {
+  if (e.key === "Enter") window.__enters++;
+});
+document.getElementById("q").addEventListener("keydown", function (e) {
+  if (e.key === "Enter" && e.isTrusted) {
+    location.href = "search_results.html?q=" + encodeURIComponent(e.target.value);
+  }
+});
+// An input handler that moves focus away from the field being typed into.
+document.getElementById("thief").addEventListener("input", function () {
+  document.getElementById("other").focus();
+});
+</script>
+</body>
+</html>

@@ -1,0 +1,25 @@
+<!doctype html>
+<html>
+<head><title>Editing</title></head>
+<body>
+<input id="e1" value="hello world">
+<input id="e2" value="">
+<input id="guard" value="keep me">
+<div id="ce" contenteditable="true">some text</div>
+<div id="rich" contenteditable="true">plain <b>bold</b></div>
+<div id="plain" contenteditable="true"></div>
+<div id="styled" contenteditable="true"></div>
+<script>
+window.__inputs = {};
+for (const id of ["e1", "e2", "guard", "ce", "plain", "styled"]) {
+  document.getElementById(id).addEventListener("input", function () {
+    window.__inputs[id] = (window.__inputs[id] || 0) + 1;
+  });
+}
+// A page that blocks the editing shortcuts in this field.
+document.getElementById("guard").addEventListener("keydown", function (e) {
+  if (e.metaKey || e.ctrlKey) e.preventDefault();
+});
+</script>
+</body>
+</html>

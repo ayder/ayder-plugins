@@ -30,6 +30,11 @@ def cleanup_launch(ctx, end):
         if reaped:
             if ctx.throwaway and ctx.profile_dir is not None:
                 shutil.rmtree(ctx.profile_dir, ignore_errors=True)
+            # open_work may have recorded this launch in state before it
+            # failed (a first navigation that timed out): forget it, so the
+            # next browser_open starts a fresh browser (spec §5.1, X1).
+            if state.browser is None or state.browser is ctx.browser:
+                state.clear_browser()
         else:
             # Uncertain reap: keep the handle and the directory, and block
             # every new launch until the process is restarted (MVP; the

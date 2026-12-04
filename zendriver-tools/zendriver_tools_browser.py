@@ -93,10 +93,16 @@ async def settle_replay(deadline):
 
 async def setup_tab(tab, capture):
     """Lifecycle events always; capture only when requested. Both armed BEFORE
-    the first navigation. Page/lifecycle are independent of capture (D-5)."""
+    the first navigation. Page/lifecycle are independent of capture (D-5).
+
+    Focus emulation always (spec §8.3, U7): without it a headless tab, or a
+    visible window that is not frontmost, has no page focus, so focus()
+    fires no focus or focusin event and a list that opens on focus stays
+    closed. It holds across navigations (step 1.1 probe)."""
     from zendriver import cdp
     await tab.send(cdp.page.enable())
     await tab.send(cdp.page.set_lifecycle_events_enabled(True))
+    await tab.send(cdp.emulation.set_focus_emulation_enabled(True))
     if capture:
         await enable_capture(tab, discard=True)
 
@@ -104,41 +110,153 @@ async def setup_tab(tab, capture):
 async def navigate_and_wait(tab, url, deadline):
     """Arm the lifecycle observer, navigate, and wait for the destination's
     main-frame load with its loader. Events arriving before the navigate
-    response are buffered, then matched (review 3, finding 3)."""
+    response are buffered, then matched (review 3, finding 3).
+
+    A same-document navigation (a URL that differs only by its fragment) has
+    no loader and sends no load: Page.navigate returns no loaderId for it
+    (step 1.1 probe). It succeeds once the main frame reports
+    navigatedWithinDocument, or once the tab's URL equals the requested URL
+    (spec §5.1, H4)."""
     from zendriver import cdp
     events = []
     signaled = asyncio.Event()
 
-    async def on_lifecycle(ev):
+    async def on_event(ev):
         events.append(ev)
         signaled.set()
 
-    tab.add_handler(cdp.page.LifecycleEvent, on_lifecycle)
+    tab.add_handler(cdp.page.LifecycleEvent, on_event)
+    tab.add_handler(cdp.page.NavigatedWithinDocument, on_event)
     try:
+        state.waiting("page did not load")
         frame_id, loader_id, error_text, _is_download = await tab.send(
             cdp.page.navigate(url))
         if error_text:
             raise NavigationError(f"navigation failed: {error_text}")
+        same_document = loader_id is None
         pos = 0
         while True:
             while pos < len(events):
                 ev = events[pos]
                 pos += 1
-                if (ev.name == "load" and ev.frame_id == frame_id
-                        and (loader_id is None or ev.loader_id == loader_id)):
+                if ev.frame_id != frame_id:
+                    continue
+                if same_document:
+                    if isinstance(ev, cdp.page.NavigatedWithinDocument):
+                        return
+                elif (isinstance(ev, cdp.page.LifecycleEvent)
+                        and ev.name == "load" and ev.loader_id == loader_id):
                     return
+            if same_document and await tab.evaluate("location.href") == url:
+                return
             signaled.clear()
             if pos < len(events):
                 continue  # an event arrived while clearing
             remaining = deadline - time.monotonic()
             if remaining <= 0:
-                raise state.DeadlineExpired("page did not load before the deadline")
+                raise state.DeadlineExpired("page did not load")
+            state.waiting("page did not load")
             try:
-                await asyncio.wait_for(signaled.wait(), remaining)
+                # A same-document navigation also re-checks the URL.
+                await asyncio.wait_for(
+                    signaled.wait(),
+                    min(remaining, 0.1) if same_document else remaining)
             except asyncio.TimeoutError:
-                raise state.DeadlineExpired("page did not load before the deadline")
+                if not same_document or time.monotonic() >= deadline:
+                    raise state.DeadlineExpired(
+                        "page did not load")
     finally:
-        tab.remove_handlers(cdp.page.LifecycleEvent, on_lifecycle)
+        tab.remove_handlers(cdp.page.LifecycleEvent, on_event)
+        tab.remove_handlers(cdp.page.NavigatedWithinDocument, on_event)
+
+
+# How long an action's main frame has to start a navigation (spec §5.2).
+NAVIGATION_START_SECONDS = 0.3
+
+
+async def wait_after_action(tab, deadline, action,
+                            start_window=NAVIGATION_START_SECONDS):
+    """Run `action` (a coroutine function) with a navigation observer armed
+    before it. If the main frame starts a navigation during the action or
+    within `start_window` seconds after it (the tools'
+    navigation_start_seconds), wait for it, bounded by the deadline: a
+    cross-document navigation until the new document's load, a
+    same-document one until navigatedWithinDocument, and one that stops
+    without a new document (a download, a 204) until frameStoppedLoading.
+    Returns the action's result (spec §5.2, U5).
+
+    Every navigation kind sends frameStartedLoading on the main frame within
+    a few milliseconds (step 1.1 probe); frameRequestedNavigation and
+    frameStartedNavigating are counted too, except a request for another
+    tab or a download."""
+    from zendriver import cdp
+    tree = await tab.send(cdp.page.get_frame_tree())
+    main = tree.frame.id_
+    events = []
+    signaled = asyncio.Event()
+
+    async def on_event(ev):
+        events.append(ev)
+        signaled.set()
+
+    kinds = (cdp.page.FrameRequestedNavigation, cdp.page.FrameStartedNavigating,
+             cdp.page.FrameStartedLoading, cdp.page.FrameStoppedLoading,
+             cdp.page.NavigatedWithinDocument, cdp.page.FrameNavigated,
+             cdp.page.LifecycleEvent)
+    for k in kinds:
+        tab.add_handler(k, on_event)
+    try:
+        result = await action()
+        start_by = min(deadline, time.monotonic() + start_window)
+        started = False
+        new_loader = None
+        pos = 0
+        while True:
+            while pos < len(events):
+                ev = events[pos]
+                pos += 1
+                if isinstance(ev, cdp.page.FrameNavigated):
+                    if ev.frame.parent_id is None:
+                        started = True
+                        new_loader = ev.frame.loader_id
+                    continue
+                if ev.frame_id != main:
+                    continue
+                if isinstance(ev, cdp.page.FrameRequestedNavigation):
+                    if ev.disposition == \
+                            cdp.page.ClientNavigationDisposition.CURRENT_TAB:
+                        started = True
+                elif isinstance(ev, (cdp.page.FrameStartedNavigating,
+                                     cdp.page.FrameStartedLoading)):
+                    started = True
+                elif isinstance(ev, cdp.page.NavigatedWithinDocument):
+                    return result
+                elif isinstance(ev, cdp.page.LifecycleEvent):
+                    if (ev.name == "load" and new_loader is not None
+                            and ev.loader_id == new_loader):
+                        return result
+                elif isinstance(ev, cdp.page.FrameStoppedLoading):
+                    if started and new_loader is None:
+                        return result   # ended without a new document
+            signaled.clear()
+            if pos < len(events):
+                continue
+            now = time.monotonic()
+            if not started and now >= start_by:
+                return result           # no navigation started
+            limit = deadline if started else start_by
+            if now >= deadline:
+                raise state.DeadlineExpired(
+                    "the page the action opened did not load")
+            if started:
+                state.waiting("the page the action opened did not load")
+            try:
+                await asyncio.wait_for(signaled.wait(), limit - now)
+            except asyncio.TimeoutError:
+                pass
+    finally:
+        for k in kinds:
+            tab.remove_handlers(k, on_event)
 
 
 async def _on_tools_added(ev):
@@ -218,17 +336,18 @@ async def wait_webmcp_response(invocation_id, deadline, name):
     first so a fast tool's response is never lost to the race between the
     invokeTool response and the event (P-4, AC-W7b). No fixed sleep."""
     import asyncio
+    state.waiting(f"WebMCP tool '{name}' did not answer")
     while True:
         if invocation_id in state.webmcp_responses:
             return state.webmcp_responses.pop(invocation_id)
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             raise state.DeadlineExpired(
-                f"WebMCP tool '{name}' did not respond before the deadline")
+                f"WebMCP tool '{name}' did not answer")
         ev = state.webmcp_response_event
         if ev is None:
             raise state.DeadlineExpired(
-                f"WebMCP tool '{name}' did not respond before the deadline")
+                f"WebMCP tool '{name}' did not answer")
         ev.clear()
         if invocation_id in state.webmcp_responses:
             continue
@@ -236,7 +355,7 @@ async def wait_webmcp_response(invocation_id, deadline, name):
             await asyncio.wait_for(ev.wait(), remaining)
         except asyncio.TimeoutError:
             raise state.DeadlineExpired(
-                f"WebMCP tool '{name}' did not respond before the deadline")
+                f"WebMCP tool '{name}' did not answer")
 
 
 def close_worker(b, handle, directory, throwaway, end):
@@ -266,20 +385,7 @@ def close_worker(b, handle, directory, throwaway, end):
         reaped = handle is None or handle.poll() is not None
         if throwaway and reaped and directory is not None:
             shutil.rmtree(directory, ignore_errors=True)
-        state.browser = None
-        state.handle = None
-        state.profile_dir = None
-        state.profile_kind = None
-        state.headless_setting = None
-        state.tab = None
-        state.console_buffer.clear()
-        state.console_auto = True
-        state.console_capture = False
-        state.webmcp_setting = None
-        state.device_setting = None
-        state.webmcp_tools.clear()
-        state.webmcp_responses.clear()
-        state.webmcp_response_event = None
+        state.clear_browser()
 
 
 def webmcp_flags(webmcp):
@@ -290,9 +396,12 @@ def webmcp_flags(webmcp):
     return ["--enable-features=WebMCP"]
 
 
-# How long open_work waits for a started Chrome to answer: 40 tries, 0.25 s
-# apart, 10 s in all. zendriver's default (2.5 s) is too short for a freshly
-# updated Chrome or a Mac under heavy load; a warm Chrome answers in < 1 s.
+# How long open_work waits for a started Chrome to answer: tries 0.25 s apart
+# covering the time left in the call's deadline, and at least 40 (10 s).
+# zendriver's default (2.5 s) is too short for a freshly updated Chrome or a
+# Mac under heavy load; a warm Chrome answers in < 1 s. Covering the deadline
+# lets timeout_seconds bound the wait, so its message names timeout_seconds
+# (spec §2.1).
 CONNECTION_TRY_INTERVAL = 0.25
 CONNECTION_TRIES = 40
 
@@ -345,7 +454,16 @@ async def setup_device(tab, device):
         user_agent=ua, platform="Linux armv8l", user_agent_metadata=meta))
 
 
-def make_open_config(exe, directory, headless, webmcp):
+def connection_tries(seconds_left):
+    """Connection attempts for the time left: at least CONNECTION_TRIES."""
+    if seconds_left is None:
+        return CONNECTION_TRIES
+    import math
+    return max(CONNECTION_TRIES,
+               math.ceil(round(seconds_left / CONNECTION_TRY_INTERVAL, 6)))
+
+
+def make_open_config(exe, directory, headless, webmcp, seconds_left=None):
     """The zd.Config open_work launches with; extracted so the launch flags are
     unit-testable without Chrome (AC-W13)."""
     import zendriver as zd
@@ -357,92 +475,151 @@ def make_open_config(exe, directory, headless, webmcp):
         browser_args=webmcp_flags(webmcp)
         + ["--window-size=%d,%d" % WINDOW_SIZE],
         browser_connection_timeout=CONNECTION_TRY_INTERVAL,
-        browser_connection_max_tries=CONNECTION_TRIES,
+        browser_connection_max_tries=connection_tries(seconds_left),
     )
+
+
+async def _start_watching(b, exe):
+    """b.start(), while watching the Chrome child: one that exits before
+    it answers fails at once with its exit code and the start of what it
+    printed (review M3). The connection attempts cover the whole deadline,
+    so without this an exited Chrome would be waited for until then."""
+    from zendriver.core import util
+    start = asyncio.ensure_future(b.start())
+    try:
+        while True:
+            done, _ = await asyncio.wait({start}, timeout=0.1)
+            if done:
+                return start.result()
+            proc = getattr(b, "_process", None)
+            if proc is not None and proc.poll() is not None:
+                break
+        start.cancel()
+        try:
+            await start
+        except BaseException:
+            pass
+        try:
+            stderr = (await util._read_process_stderr(proc)).strip()
+        except Exception:
+            stderr = ""
+        printed = f": {stderr[:500]}" if stderr else ""
+        raise chrome.ChromeError(
+            f"Chrome exited during start-up with exit code "
+            f"{proc.returncode}{printed} (executable: {exe})")
+    finally:
+        if not start.done():
+            start.cancel()
 
 
 async def open_work(ctx, url, profile, headless, console=None, webmcp=None,
                     device=None):
+    """browser_open: start the browser with these options if none is
+    running, then navigate the current tab; on a running browser, exactly
+    navigate_work."""
     if state.browser is not None:
-        kind = state.profile_kind
-        if profile is not None and kind != f"persistent:{profile}":
-            raise ConfigMismatch(
-                "a different profile is in use; call browser_close first")
-        if headless is not None and headless != state.headless_setting:
-            raise ConfigMismatch(
-                "a different headless setting is in use; call browser_close first")
-        if webmcp is not None and webmcp != state.webmcp_setting:
-            raise ConfigMismatch(
-                "a different webmcp setting is in use; call browser_close first")
-        if device is not None and device != state.device_setting:
-            raise ConfigMismatch(
-                "a different device setting is in use; call browser_close first")
-        # Capture is runtime-mutable, never a ConfigMismatch (D25/D26). An
-        # explicit value sticks; auto reclassifies the requested URL; an
-        # omitted value in explicit mode keeps the current setting.
-        if console is not None:
-            new_capture = console
-            state.console_auto = False
-        elif state.console_auto:
-            new_capture = zconsole.default_capture_for(url)
-        else:
-            new_capture = state.console_capture
-        if new_capture != state.console_capture:
-            if new_capture:
-                await enable_capture(state.tab, discard=True)
-            else:
-                await disable_capture(state.tab)
-        state.console_capture = new_capture
+        return await navigate_work(ctx, url, profile=profile,
+                                   headless=headless, console=console,
+                                   webmcp=webmcp, device=device)
+    await _launch(ctx, url, profile, headless, console, webmcp, device)
+    return await _navigate_current(ctx, url)
+
+
+async def navigate_work(ctx, url, profile=None, headless=None, console=None,
+                        webmcp=None, device=None):
+    """Navigate the running browser's current tab (browser_navigate, and
+    browser_open on a running browser): check that the start-up options
+    given match, reclassify console capture, then navigate and wait."""
+    kind = state.profile_kind
+    if profile is not None and kind != f"persistent:{profile}":
+        raise ConfigMismatch(
+            "a different profile is in use; call browser_close first")
+    if headless is not None and headless != state.headless_setting:
+        raise ConfigMismatch(
+            "a different headless setting is in use; call browser_close first")
+    if webmcp is not None and webmcp != state.webmcp_setting:
+        raise ConfigMismatch(
+            "a different webmcp setting is in use; call browser_close first")
+    if device is not None and device != state.device_setting:
+        raise ConfigMismatch(
+            "a different device setting is in use; call browser_close first")
+    # Capture is runtime-mutable, never a ConfigMismatch (D25/D26). An
+    # explicit value sticks; auto reclassifies the requested URL; an
+    # omitted value in explicit mode keeps the current setting.
+    if console is not None:
+        new_capture = console
+        state.console_auto = False
+    elif state.console_auto:
+        new_capture = zconsole.default_capture_for(url)
     else:
-        if state.cleanup_pending or state.pending_reap:
-            raise StillShuttingDown(
-                "the previous browser is still shutting down; try again later")
-        import zendriver as zd   # before the Chrome search: a missing driver
-        exe = chrome.resolve_executable()  # must not read as a missing Chrome
-        if profile is not None:
-            directory = profiles.prepare_profile(profile)
-            profiles.check_profile_lock(directory)
-            kind = f"persistent:{profile}"
-            throwaway = False
+        new_capture = state.console_capture
+    if new_capture != state.console_capture:
+        if new_capture:
+            await enable_capture(state.tab, discard=True)
         else:
-            directory = Path(tempfile.mkdtemp(prefix="ayder-zendriver-"))
-            kind = "throwaway"
-            throwaway = True
-        h = True if headless is None else headless
-        ctx.profile_dir = directory
-        ctx.throwaway = throwaway
-        config = make_open_config(exe, directory, h, webmcp)
-        state.webmcp_setting = True if webmcp is None else webmcp
-        state.device_setting = "desktop" if device is None else device
-        b = zd.Browser(config)   # retained BEFORE awaiting start (finding 2)
-        ctx.browser = b
-        ctx.launch_began = True
-        await b.start()
-        ctx.handle = b._process
-        state.browser = b
-        state.handle = b._process
-        state.profile_dir = directory
-        state.profile_kind = kind
-        state.headless_setting = h
-        if console is not None:
-            state.console_capture = console
-            state.console_auto = False
-        else:
-            state.console_capture = zconsole.default_capture_for(url)
-            state.console_auto = True
-        state.console_buffer.clear()
-        tab = None
-        while tab is None:
-            tab = b.main_tab
-            if tab is None:
-                if time.monotonic() >= ctx.deadline:
-                    raise state.DeadlineExpired("no tab appeared")
-                await asyncio.sleep(0.05)
-        state.tab = tab
-        await setup_tab(tab, state.console_capture)
-        await setup_device(tab, state.device_setting)
-        if state.webmcp_setting:
-            await setup_webmcp(tab)
+            await disable_capture(state.tab)
+    state.console_capture = new_capture
+    return await _navigate_current(ctx, url)
+
+
+async def _launch(ctx, url, profile, headless, console, webmcp, device):
+    """Start Chrome with the browser_open options and set up its first tab
+    before its first navigation."""
+    if state.cleanup_pending or state.pending_reap:
+        raise StillShuttingDown(
+            "the previous browser is still shutting down; try again later")
+    import zendriver as zd   # before the Chrome search: a missing driver
+    exe = chrome.resolve_executable()  # must not read as a missing Chrome
+    if profile is not None:
+        directory = profiles.prepare_profile(profile)
+        profiles.check_profile_lock(directory)
+        kind = f"persistent:{profile}"
+        throwaway = False
+    else:
+        directory = Path(tempfile.mkdtemp(prefix="ayder-zendriver-"))
+        kind = "throwaway"
+        throwaway = True
+    h = True if headless is None else headless
+    ctx.profile_dir = directory
+    ctx.throwaway = throwaway
+    config = make_open_config(exe, directory, h, webmcp,
+                              ctx.deadline - time.monotonic())
+    state.webmcp_setting = True if webmcp is None else webmcp
+    state.device_setting = "desktop" if device is None else device
+    b = zd.Browser(config)   # retained BEFORE awaiting start (finding 2)
+    ctx.browser = b
+    ctx.launch_began = True
+    state.waiting("Chrome did not answer")
+    await _start_watching(b, exe)
+    ctx.handle = b._process
+    state.browser = b
+    state.handle = b._process
+    state.profile_dir = directory
+    state.profile_kind = kind
+    state.headless_setting = h
+    if console is not None:
+        state.console_capture = console
+        state.console_auto = False
+    else:
+        state.console_capture = zconsole.default_capture_for(url)
+        state.console_auto = True
+    state.console_buffer.clear()
+    tab = None
+    state.waiting("no tab appeared")
+    while tab is None:
+        tab = b.main_tab
+        if tab is None:
+            if time.monotonic() >= ctx.deadline:
+                raise state.DeadlineExpired("no tab appeared")
+            await asyncio.sleep(0.05)
+    state.tab = tab
+    await setup_tab(tab, state.console_capture)
+    await setup_device(tab, state.device_setting)
+    if state.webmcp_setting:
+        await setup_webmcp(tab)
+
+
+async def _navigate_current(ctx, url):
     await navigate_and_wait(state.tab, url, ctx.deadline)
     final_url = await state.tab.evaluate("location.href")
     title = await state.tab.evaluate("document.title")

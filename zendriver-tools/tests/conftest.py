@@ -56,15 +56,30 @@ class _QuietHandler(http.server.SimpleHTTPRequestHandler):
     def log_message(self, *args):  # keep test output clean
         pass
 
+    def do_GET(self):
+        # /__hang: a response that never finishes while the test runs (a
+        # page whose load never fires). Released when the server stops.
+        if self.path.startswith("/__hang"):
+            self.server.stopping.wait(60)
+            return
+        # /__slow/<file>: the fixture file, served after 0.8 s (a page whose
+        # load event comes late).
+        if self.path.startswith("/__slow/"):
+            self.server.stopping.wait(0.8)
+            self.path = self.path[len("/__slow"):]
+        return super().do_GET()
+
 
 @pytest.fixture
 def fixture_server():
     handler = functools.partial(_QuietHandler, directory=str(FIXTURES))
     srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    srv.stopping = threading.Event()
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     try:
         yield f"http://127.0.0.1:{srv.server_address[1]}"
     finally:
+        srv.stopping.set()
         srv.shutdown()
         srv.server_close()
 

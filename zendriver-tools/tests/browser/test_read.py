@@ -55,4 +55,4 @@ def test_max_chars_bounds_payload(fixture_server):
     lines = text.split("\n")
     assert lines[0] == untrusted_line(url)
     assert lines[1] == "rende"
-    assert "cut" in lines[-1].lower()
+    assert "(max_chars)" in lines[-1]

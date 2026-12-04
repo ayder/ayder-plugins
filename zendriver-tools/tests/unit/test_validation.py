@@ -27,13 +27,14 @@ def test_bad_profile_names(name):
     assert isinstance(r, ToolError)
 
 
-@pytest.mark.parametrize("t", [0, -1, 0.5, True, "30"])
+@pytest.mark.parametrize("t", [0, -1, 0.5, 0.999, True, "30",
+                               float("nan"), float("inf")])
 def test_timeout_range(t):
     assert isinstance(bt.browser_open(url="about:blank", timeout_seconds=t), ToolError)
     assert isinstance(bt.browser_read(timeout_seconds=t), ToolError)
 
 
-@pytest.mark.parametrize("m", [0, -5, 100001])
+@pytest.mark.parametrize("m", [0, -5, 1.5, True, "10"])
 def test_max_chars_range(m):
     assert isinstance(bt.browser_read(max_chars=m), ToolError)
     assert isinstance(bt.browser_eval(script="1", max_chars=m), ToolError)
@@ -67,9 +68,10 @@ def test_validation_precedes_open_first():
     assert isinstance(r, ToolError) and "browser_open" not in str(r)
 
 
-@pytest.mark.parametrize("t", [1, 30, 121, 300, 10 ** 6])
+@pytest.mark.parametrize("t", [1, 1.5, 30, 121, 300, 10 ** 6])
 def test_timeout_has_no_upper_limit(t):
-    """Spec §2.1: any integer of 1 or more; 1.1.x capped it at 120."""
+    """Spec §2.1: any number of 1 or more (review L1); 1.1.x capped it at
+    120."""
     import zendriver_tools_validation as v
     v.check_timeout(t)
 
@@ -81,3 +83,10 @@ def test_console_and_close_timeouts_are_validated(t):
                  lambda: bt.browser_close(timeout_seconds=t)):
         r = call()
         assert isinstance(r, ToolError) and "timeout_seconds" in str(r)
+
+
+@pytest.mark.parametrize("m", [1, 100000, 100001, 10 ** 7])
+def test_max_chars_has_no_upper_limit(m):
+    """Review M2 (D43): any integer of 1 or more; the default stays 20000."""
+    import zendriver_tools_validation as v
+    v.check_max_chars(m)

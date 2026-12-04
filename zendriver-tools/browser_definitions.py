@@ -9,7 +9,7 @@ from typing import Tuple
 from ayder_cli.tools.definition import ToolDefinition
 
 _TIMEOUT = {
-    "type": "integer",
+    "type": "number",
     "description": "Deadline for the whole call in seconds (default 30, no "
                    "upper limit).",
     "minimum": 1,
@@ -17,10 +17,11 @@ _TIMEOUT = {
 }
 _MAX_CHARS = {
     "type": "integer",
-    "description": "Maximum payload characters (1-100000, default 20000). "
-                   "The untrusted-content line and truncation notice are never cut.",
+    "description": "Maximum payload characters (default 20000, no upper "
+                   "limit). A longer result is saved whole to a file named "
+                   "in the notice. The untrusted-content line and the "
+                   "notices are never cut.",
     "minimum": 1,
-    "maximum": 100000,
     "default": 20000,
 }
 

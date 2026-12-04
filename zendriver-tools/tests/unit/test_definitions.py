@@ -94,11 +94,14 @@ def test_ranges_in_schemas():
                  "browser_webmcp_call"):
         t = defs[name].parameters["properties"]["timeout_seconds"]
         assert t["minimum"] == 1 and "maximum" not in t   # spec §2.1
+        assert t["type"] == "number"                      # review L1
         assert t["default"] == 30
         assert "default 30, no upper limit" in t["description"]
     for name in ("browser_read", "browser_eval"):
         m = defs[name].parameters["properties"]["max_chars"]
-        assert m["minimum"] == 1 and m["maximum"] == 100000
+        assert m["minimum"] == 1 and "maximum" not in m   # review M2
+        assert m["default"] == 20000
+        assert "default 20000, no upper limit" in m["description"]
 
 
 def test_save_to_is_never_a_path_parameter():

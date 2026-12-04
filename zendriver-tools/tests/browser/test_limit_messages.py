@@ -65,3 +65,20 @@ def test_a_webmcp_tool_that_never_answers(fixture_server):
         url=fixture_server + "/webmcp_main.html"), ToolSuccess)
     _deadline(bt.browser_webmcp_call(name="slow", timeout_seconds=1), 1,
               "WebMCP tool 'slow' did not answer")
+
+
+def test_a_fractional_timeout_is_named_as_given(fixture_server):
+    """Review L1: timeout_seconds is any number of 1 or more."""
+    assert isinstance(bt.browser_open(url=fixture_server + "/page.html"),
+                      ToolSuccess)
+    _deadline(bt.browser_read(selector="#never", timeout_seconds=1.5), 1.5,
+              "selector '#never' not found")
+
+
+def test_max_chars_above_the_old_ceiling(fixture_server):
+    """Review M2: a result over 100000 characters comes back whole."""
+    assert isinstance(bt.browser_open(url=fixture_server + "/page.html"),
+                      ToolSuccess)
+    r = bt.browser_eval(script="'x'.repeat(150000)", max_chars=200000)
+    assert isinstance(r, ToolSuccess), r
+    assert str(r).split("\n")[1] == '"' + "x" * 150000 + '"'

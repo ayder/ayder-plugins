@@ -79,7 +79,6 @@ _LAYOUT = {
     "AltLeft": (18, "Alt", None, 1),
     "Space": (32, " ", None, 0),
     "AltRight": (18, "Alt", None, 2),
-    "AltGraph": (225, "AltGraph", None, 0),
     "MetaRight": (92, "Meta", None, 2),
     "ContextMenu": (93, "ContextMenu", None, 0),
     "ControlRight": (17, "Control", None, 2),
@@ -144,11 +143,18 @@ for _k in _BY_CODE.values():
         _BY_KEY.setdefault(_k.shifted, Key(
             _k.shifted, _k.code, _k.key_code, _k.shifted, 0, _k.shifted))
 
-# The rest of the W3C UI Events lists (review M4): every KeyboardEvent.key
-# value (https://www.w3.org/TR/uievents-key/) and KeyboardEvent.code value
-# (https://www.w3.org/TR/uievents-code/) the layout above does not hold, and
-# the Android names of Puppeteer's layout. A named key types nothing. Its
-# keyCode is the Windows virtual-key code where one is defined, else 0.
+# The rest of the key and code names Chrome knows (review M4, phase 2 step
+# 2.0): every KeyboardEvent.key value of Chromium's
+# ui/events/keycodes/dom/dom_key_data.inc and every KeyboardEvent.code value
+# of dom_code_data.inc that the layout above does not hold. They hold the
+# W3C UI Events lists (https://www.w3.org/TR/uievents-key/,
+# https://www.w3.org/TR/uievents-code/) and some more. Chrome turns a key or
+# code it does not know into an empty one, so W3C names Chrome lacks are
+# left out: the code values Hiragana, Katakana, NumpadHash, NumpadStar and
+# Unidentified, and Puppeteer's SoftLeft, SoftRight, VolumeDown and VolumeUp.
+# Left out too: Accel, which Chrome never sends in a key event, and the
+# internal .AltGraphLatch. A named key types nothing. Its keyCode is the
+# Windows virtual-key code where one is defined, else 0.
 _W3C_KEYS = """
 Unidentified Alt AltGraph CapsLock Control Fn FnLock Hyper Meta NumLock
 ScrollLock Shift Super Symbol SymbolLock Enter Tab ArrowDown ArrowLeft
@@ -195,7 +201,8 @@ Pairing PinPDown PinPMove PinPToggle PinPUp PlaySpeedDown PlaySpeedReset
 PlaySpeedUp RandomToggle RcLowBattery RecordSpeedNext RfBypass
 ScanChannelsToggle ScreenModeNext Settings SplitScreenToggle STBInput
 STBPower Subtitle Teletext VideoModeNext Wink ZoomToggle
-SoftLeft SoftRight VolumeDown VolumeUp
+LaunchAssistant LaunchControlPanel MediaSkip ShiftLevel5 Soft5 Soft6 Soft7
+Soft8
 """.split()
 _W3C_CODES = """
 Backquote Backslash BracketLeft BracketRight Comma Digit0 Digit1 Digit2
@@ -208,17 +215,19 @@ Tab Convert KanaMode Lang1 Lang2 Lang3 Lang4 Lang5 NonConvert Delete End
 Help Home Insert PageDown PageUp ArrowDown ArrowLeft ArrowRight ArrowUp
 NumLock Numpad0 Numpad1 Numpad2 Numpad3 Numpad4 Numpad5 Numpad6 Numpad7
 Numpad8 Numpad9 NumpadAdd NumpadBackspace NumpadClear NumpadClearEntry
-NumpadComma NumpadDecimal NumpadDivide NumpadEnter NumpadEqual NumpadHash
+NumpadComma NumpadDecimal NumpadDivide NumpadEnter NumpadEqual
 NumpadMemoryAdd NumpadMemoryClear NumpadMemoryRecall NumpadMemoryStore
 NumpadMemorySubtract NumpadMultiply NumpadParenLeft NumpadParenRight
-NumpadStar NumpadSubtract Escape Fn FnLock PrintScreen ScrollLock Pause
+NumpadSubtract Escape Fn FnLock PrintScreen ScrollLock Pause
 BrowserBack BrowserFavorites BrowserForward BrowserHome BrowserRefresh
 BrowserSearch BrowserStop Eject LaunchApp1 LaunchApp2 LaunchMail
 MediaPlayPause MediaSelect MediaStop MediaTrackNext MediaTrackPrevious Power
 Sleep AudioVolumeDown AudioVolumeMute AudioVolumeUp WakeUp Hyper Super Turbo
 Abort Resume Suspend Again Copy Cut Find Open Paste Props Select Undo
-Hiragana Katakana Unidentified
-SoftLeft SoftRight VolumeDown VolumeUp
+BrightnessDown BrightnessUp DisplayToggleIntExt KeyboardLayoutSelect
+LaunchAssistant LaunchControlPanel LaunchScreenSaver MailForward MailReply
+MailSend MediaFastForward MediaPause MediaPlay MediaRecord MediaRewind
+SelectTask ShowAllWindows ZoomToggle
 """.split() + [f"F{n}" for n in range(1, 25)]
 # A code whose key is not its own name.
 _CODE_KEY = {
@@ -227,10 +236,12 @@ _CODE_KEY = {
     "Lang5": "ZenkakuHankaku", "IntlBackslash": "\\",
     "NumpadBackspace": "Backspace", "NumpadClear": "Clear",
     "NumpadClearEntry": "Clear", "NumpadComma": ",", "NumpadEqual": "=",
-    "NumpadHash": "#", "NumpadParenLeft": "(", "NumpadParenRight": ")",
-    "NumpadStar": "*",
+    "NumpadParenLeft": "(", "NumpadParenRight": ")",
 }
-_KEY_TO_CODE = {"Cancel": "Abort", "Standby": "Sleep"}
+# A key whose code is not its own name: W3C's code for that key, where
+# Chrome knows it.
+_KEY_TO_CODE = {"Cancel": "Abort", "Standby": "Sleep", "Hiragana": "Lang4",
+                "Katakana": "Lang3"}
 # Windows virtual-key codes (keyCode) where one is defined.
 _VIRTUAL_KEY = {
     "Cancel": 3, "Clear": 12, "Help": 47, "Select": 41, "Print": 42,
@@ -239,10 +250,13 @@ _VIRTUAL_KEY = {
     "FinalMode": 24, "HanjaMode": 25, "KanjiMode": 25, "Process": 229,
     "Attn": 246, "CrSel": 247, "ExSel": 248, "EraseEof": 249, "Play": 250,
     "ZoomToggle": 251, "Standby": 95, "Alphanumeric": 240, "Katakana": 241,
-    "Hiragana": 242, "VolumeDown": 174, "VolumeUp": 175,
+    "Hiragana": 242, "AltGraph": 225,
     "IntlBackslash": 226, "IntlRo": 193, "NumpadBackspace": 8,
     "NumpadClear": 12, "NumpadClearEntry": 12, "NumpadStar": 106,
 }
+# W3C code names Chrome lacks, kept as names: the key and text are sent on
+# the numpad, with no code.
+_NO_CODE = {"NumpadHash": "#", "NumpadStar": "*"}
 _KEY_VALUES = set(_W3C_KEYS)
 for _code in _W3C_CODES:
     if _code in _BY_CODE:
@@ -259,6 +273,10 @@ for _name in _W3C_KEYS:
             _name, _name if _name in _BY_CODE and _BY_CODE[_name].key == _name
             else "")
         _BY_KEY[_name] = Key(_name, _code, _VIRTUAL_KEY.get(_name, 0))
+for _name, _key in _NO_CODE.items():
+    _BY_CODE[_name] = Key(_key, "", _VIRTUAL_KEY.get(_name, 0), _key, NUMPAD)
+# AltGr: W3C gives it the AltRight key (Chrome knows no AltGraph code).
+_BY_KEY["AltGraph"] = Key("AltGraph", "AltRight", 225, None, 2)
 
 ALIASES = {"Esc": "Escape", "Return": "Enter", "Del": "Delete", "Space": " ",
            "Up": "ArrowUp", "Down": "ArrowDown", "Left": "ArrowLeft",

@@ -149,11 +149,11 @@ Drive a real Chrome browser from ayder: read JavaScript-heavy pages, debug a loc
 |---|---|
 | `browser_open` | Open an `http`/`https`/`about:blank` URL and wait for load; starts Chrome (headless, throwaway profile by default) and sets its options |
 | `browser_navigate` | Move the current tab to a URL and wait for load; starts Chrome with the defaults if none is running |
-| `browser_read` | Read rendered page text, optionally by CSS selector |
+| `browser_read` | Read rendered page text, optionally by CSS selector; `settle` first scrolls through lazy or infinite pages |
 | `browser_click` | Click the first visible element matching a CSS selector; waits for the page it opens |
 | `browser_type` | Replace an input field's value (never echoes the value); `submit=true` then presses Enter |
 | `browser_press` | Press one real key, with modifiers; editing shortcuts (select all, copy, paste, undo …) work |
-| `browser_eval` | Run JavaScript once: an expression or statements, the last value returned as JSON; top-level `await` |
+| `browser_eval` | Run JavaScript once: an expression or statements, the last value returned as JSON; top-level `await`; `settle` as for `browser_read` |
 | `browser_console` | Read captured console messages and uncaught exceptions |
 | `browser_webmcp_list` | List the WebMCP tools the page exposes |
 | `browser_webmcp_call` | Call a page's WebMCP tool |

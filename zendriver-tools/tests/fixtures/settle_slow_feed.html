@@ -1,0 +1,32 @@
+<!doctype html>
+<html>
+<head><title>Slow feed</title><style>.row { height: 200px; }</style></head>
+<body>
+<div id="feed"></div>
+<script>
+// Infinite scroll whose next batch comes from the server after 2000 ms;
+// the feed ends at 9 batches.
+window.__batches = 0;
+let busy = false;
+const feed = document.getElementById("feed");
+function add() {
+  for (let i = 0; i < 5; i++) {
+    const d = document.createElement("div");
+    d.className = "row";
+    d.textContent = "Row " + (window.__batches * 5 + i);
+    feed.append(d);
+  }
+  window.__batches++;
+}
+for (let i = 0; i < 6; i++) add();
+addEventListener("scroll", async () => {
+  if (busy || window.__batches >= 9) return;
+  if (innerHeight + scrollY < document.documentElement.scrollHeight - 300) return;
+  busy = true;
+  await fetch("/__delay/2000/img.png?batch=" + window.__batches, {cache: "no-store"});
+  add();
+  busy = false;
+});
+</script>
+</body>
+</html>

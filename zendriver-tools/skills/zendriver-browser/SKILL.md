@@ -23,6 +23,25 @@ The browser is a desktop by default: a 1920x1080 window, which leaves pages a vi
 - `browser_click`, `browser_press`, `browser_type(submit=true)` and `browser_webmcp_call` return the page they lead to: a navigation that starts within `navigation_start_seconds` (default 0.3) is waited for until its page loads, and the result names the new URL and title. A navigation that starts later cannot be detected. If the page changes after the tool returned, raise `navigation_start_seconds` (for example to 1 or 2) for that action. Every such action waits those 0.3 s when nothing navigates; for keys that never navigate, such as the arrows in a list or a combobox, pass `navigation_start_seconds=0`.
 - Every limit is a default you can change per call, and its notice names the parameter to raise.
 
+## Lazy and long pages (`settle`)
+
+- Pass `settle=true` to `browser_read` or `browser_eval` before extracting a long page, an infinite list or a page with lazy images. The tool scrolls down one screen at a time, waits after each scroll until nothing new is loading, waits for images to finish, scrolls back to where it was, then reads or evaluates.
+- Without `settle`, lazy content below the fold is often missing: images have no `src` yet and lists stop after their first batch.
+- Settling uses the call's `timeout_seconds` and keeps 3 s of it for the read. On a long page, raise `timeout_seconds` (for example to 60 or 120).
+- An object sets any of the options, each with no upper limit: `max_scrolls` (default 30), `idle_ms` (300), `max_wait_per_scroll_seconds` (1), `image_wait_seconds` (2), `selector`.
+  - Raise `max_scrolls` when you need more of an infinite list than 30 screens hold: `settle={"max_scrolls": 100}`, with a higher `timeout_seconds`.
+  - Set `selector` when the content scrolls inside a panel rather than the page (a results list beside a map, a chat, a sidebar): `settle={"selector": "#results"}`. Find the panel with `browser_eval`: the element whose `scrollHeight` is larger than its `clientHeight` and whose style has `overflow-y: auto` or `scroll`.
+  - **Slow lists.** Settling sees finished requests only, not ones still on their way, so a list whose next batch takes longer than `idle_ms` to arrive looks finished. For a slow list, raise `idle_ms` above the slowest batch and `max_wait_per_scroll_seconds` with it: `settle={"idle_ms": 2500, "max_wait_per_scroll_seconds": 3}`, with a higher `timeout_seconds`. An `idle_ms` above `max_wait_per_scroll_seconds` raises that wait to `idle_ms`.
+- A notice says when settling hit a limit; the content is still returned, and settling still scrolls back:
+  - `[Settle stopped at its time limit (timeout_seconds=…) …]`: raise `timeout_seconds`.
+  - `[Settle stopped after N scrolls (max_scrolls) before reaching the bottom of the page …]`: raise `settle.max_scrolls` if you need what is further down.
+  - `[Settle: the page was still loading after 1 s (max_wait_per_scroll_seconds) at N scrolls …]`: a slow site, or one that never stops loading (ads, live updates). Raise `settle.max_wait_per_scroll_seconds` if content arrives late.
+  - `[Settle: N images had not loaded after 2 s (image_wait_seconds) …]`: raise `settle.image_wait_seconds` if you need the images themselves; their addresses are usually there already. Hidden images (inside `display: none`) are not waited for.
+  - `[Settle: nothing could be scrolled (the window does not scroll) …]`: the page is an app layout whose content scrolls in a panel; set `settle.selector` to that panel.
+- **Lists that keep only the visible rows** (virtualised lists, common in large tables and feeds) drop the far rows again once settle scrolls back, so a script run after settling sees only the first screen. For those, collect while scrolling in your own `browser_eval` loop: scroll the list a screen at a time, wait, and gather the rows into a `Map` keyed by an id until no new ones appear.
+- **Lazy images.** After settling, read each image's address in this order: `img.currentSrc || img.src`, then the common lazy attributes `data-src`, `data-lazy`, `data-original` and `srcset`, then any attribute whose name ends in `src` (some sites use their own, such as `xsrc`):
+  `[...document.images].map(i => i.currentSrc || i.src || i.dataset.src || i.dataset.lazy || i.dataset.original || (i.srcset || '').trim().split(/\s+/)[0] || ([...i.attributes].find(a => /src$/i.test(a.name) && a.value) || {}).value || null)`
+
 ## Large results and files
 
 - `browser_read`, `browser_eval`, `browser_webmcp_list` and `browser_webmcp_call` return at most `max_chars` characters (default 20000, no upper limit). A longer result is saved whole to a file in the session scratch directory, and the notice names it.
@@ -46,7 +65,7 @@ The browser is a desktop by default: a 1920x1080 window, which leaves pages a vi
 - **Press a key.** `browser_press(key, selector=None, modifiers=None)` sends one trusted key, down then up.
   - With `selector`, the first visible match is focused first, never clicked. A list that opens on focus opens.
   - Without `selector`, the key goes to the element that has focus. Use this for Escape in a dialog, Tab, or the arrow keys in a combobox after `browser_type`.
-- **Key names.** Every W3C `KeyboardEvent.key` name: `Enter`, `Escape`, `Tab`, `Backspace`, `Delete`, the arrows, `Home`, `End`, `PageUp`, `PageDown`, `Insert`, `F1`-`F24`, `MediaPlayPause`, `Help`, `Copy` and the rest. Also every `KeyboardEvent.code` name, such as `KeyA`, `Digit1`, `Numpad5`, `NumpadEnter`, `ShiftRight`, and any single printable character.
+- **Key names.** Every `KeyboardEvent.key` name Chrome knows: `Enter`, `Escape`, `Tab`, `Backspace`, `Delete`, the arrows, `Home`, `End`, `PageUp`, `PageDown`, `Insert`, `F1`-`F24`, `MediaPlayPause`, `AudioVolumeUp`, `Help`, `Copy` and the rest. Also every `KeyboardEvent.code` name Chrome knows, such as `KeyA`, `Digit1`, `Numpad5`, `NumpadEnter`, `ShiftRight`, and any single printable character.
   - Aliases: `Esc`, `Return`, `Del`, `Space`, `Up`, `Down`, `Left`, `Right`.
   - An unknown name is refused, and the error names the closest valid names.
   - CDP key events do not change Chrome's lock state: `CapsLock` reaches the page as a key event, but later letters are not capitalised.

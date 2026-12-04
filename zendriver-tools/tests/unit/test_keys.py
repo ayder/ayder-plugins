@@ -91,8 +91,8 @@ def test_commands_pass_through_unchecked():
 REVIEW_NAMES = (
     "Clear Help Select Cancel Execute Print Power Eject Abort Convert "
     "NonConvert Open NumpadEqual Props Accept ModeChange Attn CrSel ExSel "
-    "EraseEof Play ZoomOut SoftLeft SoftRight Camera Call EndCall VolumeDown "
-    "VolumeUp ZoomIn Copy Paste Cut Undo Redo Find MediaPlay MediaPause Sleep "
+    "EraseEof Play ZoomOut Camera Call EndCall "
+    "ZoomIn Copy Paste Cut Undo Redo Find MediaPlay MediaPause Sleep "
     "Fn IntlBackslash").split()
 
 # A sample from each group of the W3C UI Events key and code lists.
@@ -123,9 +123,9 @@ W3C_SAMPLE = (
     "Teletext VideoModeNext Wink ZoomToggle Unidentified "
     # code values
     "IntlRo IntlYen Lang1 Lang2 Lang3 Lang4 Lang5 NumpadBackspace "
-    "NumpadClear NumpadClearEntry NumpadComma NumpadHash NumpadMemoryAdd "
+    "NumpadClear NumpadClearEntry NumpadComma NumpadMemoryAdd "
     "NumpadMemoryClear NumpadMemoryRecall NumpadMemoryStore "
-    "NumpadMemorySubtract NumpadParenLeft NumpadParenRight NumpadStar "
+    "NumpadMemorySubtract NumpadParenLeft NumpadParenRight "
     "Resume Suspend Turbo F13 F24").split()
 
 
@@ -135,13 +135,29 @@ def test_every_w3c_key_and_code_name_is_accepted(name):
     assert k.key and (k.key == name or k.code == name), (name, k)
 
 
-def test_names_with_a_known_code_and_key():
-    assert (zk.resolve_key("Abort").key, zk.resolve_key("Abort").code) == (
-        "Cancel", "Abort")
-    assert zk.resolve_key("Sleep").key == "Standby"
-    assert zk.resolve_key("Standby").code == "Sleep"
-    eq = zk.resolve_key("NumpadEqual")
-    assert (eq.key, eq.text, eq.location) == ("=", "=", 3)
-    assert zk.resolve_key("Help").key_code == 47
-    assert zk.resolve_key("Clear").key_code == 12
-    assert zk.resolve_key("Copy").text is None      # a named key types nothing
+# Phase 2 step 2.0 (re-check R1-R3): the table follows Chromium's own lists,
+# ui/events/keycodes/dom/dom_key_data.inc and dom_code_data.inc.
+CHROME_ONLY = (
+    "LaunchAssistant LaunchControlPanel MediaSkip ShiftLevel5 Soft5 Soft6 "
+    "Soft7 Soft8 "
+    # code values
+    "BrightnessDown BrightnessUp DisplayToggleIntExt KeyboardLayoutSelect "
+    "LaunchScreenSaver MailForward MailReply MailSend MediaFastForward "
+    "MediaPause MediaPlay MediaRecord MediaRewind SelectTask ShowAllWindows "
+    "ZoomToggle").split()
+
+
+@pytest.mark.parametrize("name", CHROME_ONLY)
+def test_names_chrome_knows_are_accepted(name):
+    k = zk.resolve_key(name)
+    assert k.key and (k.key == name or k.code == name), (name, k)
+
+
+@pytest.mark.parametrize("name, closest", [
+    ("SoftLeft", "ShiftLeft"), ("SoftRight", "ShiftRight"),
+    ("VolumeDown", "AudioVolumeDown"), ("VolumeUp", "AudioVolumeUp")])
+def test_names_chrome_does_not_know_are_refused(name, closest):
+    """R1: Chrome sends an empty key for these Android names."""
+    with pytest.raises(zk.InvalidKey) as e:
+        zk.resolve_key(name)
+    assert closest in str(e.value), str(e.value)

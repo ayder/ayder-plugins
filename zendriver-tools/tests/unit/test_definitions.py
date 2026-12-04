@@ -21,7 +21,7 @@ SUPPORTED_PARAMS = {
                      "device", "timeout_seconds"},
     "browser_navigate": {"url", "timeout_seconds"},
     "browser_read": {"selector", "max_chars", "timeout_seconds", "save_to",
-                     "overwrite", "preview_chars"},
+                     "overwrite", "preview_chars", "settle"},
     "browser_click": {"selector", "timeout_seconds",
                       "navigation_start_seconds"},
     "browser_type": {"selector", "value", "timeout_seconds", "submit",
@@ -29,7 +29,8 @@ SUPPORTED_PARAMS = {
     "browser_press": {"key", "selector", "modifiers", "commands",
                       "timeout_seconds", "navigation_start_seconds"},
     "browser_eval": {"script", "max_chars", "timeout_seconds", "save_to",
-                     "save_in_project", "overwrite", "preview_chars"},
+                     "save_in_project", "overwrite", "preview_chars",
+                     "settle"},
     "browser_console": {"clear", "capture", "timeout_seconds"},
     "browser_close": {"timeout_seconds"},
     "browser_webmcp_list": {"max_chars", "timeout_seconds", "save_to",
@@ -151,3 +152,37 @@ def test_navigation_start_description_says_when_to_raise_it():
         text = d["description"]
         assert "page changes after the tool returned" in text, name
         assert "raise navigation_start_seconds" in text, name
+
+
+def test_settle_schema():
+    """Step 2.2 (spec §6): true, false or an options object. anyOf, not a
+    type list: ayder's Gemini conversion keeps only a list's first type."""
+    defs = {td.name: td for td in bd.TOOL_DEFINITIONS}
+    for name in ("browser_read", "browser_eval"):
+        s = defs[name].parameters["properties"]["settle"]
+        assert "type" not in s, name
+        assert s["default"] is False, name
+        boolean, obj = s["anyOf"]
+        assert boolean == {"type": "boolean"}, name
+        assert obj["type"] == "object", name
+        assert obj["additionalProperties"] is False, name
+        props = obj["properties"]
+        assert set(props) == {"max_scrolls", "idle_ms",
+                              "max_wait_per_scroll_seconds",
+                              "image_wait_seconds", "selector"}, name
+        assert props["max_scrolls"] == {
+            "type": "integer", "minimum": 0, "default": 30,
+            "description": props["max_scrolls"]["description"]}, name
+        for key, default in (("idle_ms", 300),
+                             ("max_wait_per_scroll_seconds", 1),
+                             ("image_wait_seconds", 2)):
+            assert props[key]["type"] == "number", (name, key)
+            assert props[key]["minimum"] == 0, (name, key)
+            assert props[key]["default"] == default, (name, key)
+        for p in props.values():
+            assert "maximum" not in p, name
+        assert props["selector"]["type"] == "string", name
+        d = s["description"]
+        for needle in ("timeout_seconds", "max_scrolls", "selector",
+                       "lazy"):
+            assert needle in d, (name, needle)

@@ -20,6 +20,7 @@ import zendriver_tools_files as zf
 import zendriver_tools_keys as zkeys
 import zendriver_tools_process as process
 import zendriver_tools_profiles as profiles
+import zendriver_tools_settle as zsettle
 import zendriver_tools_state as state
 import zendriver_tools_validation as v
 import zendriver_tools_webmcp as zwebmcp
@@ -77,7 +78,7 @@ def _deliver(fmt, url, payload, max_chars, save_path, project_ctx, tool,
             note = failed if note is None else f"{failed}\n{note}"
         else:
             return format_saved(url, payload, save_path, chars, nbytes,
-                                preview_chars)
+                                preview_chars, note=note)
     if len(payload) <= max_chars or project_ctx is None:
         return fmt(url, payload, max_chars, note=note)
     ext = "txt" if fmt is format_read else "json"
@@ -104,6 +105,7 @@ def _map_error(exc):
     if isinstance(exc, state.DeadlineExpired):
         return ToolError(state.deadline_message(exc), "execution")
     if isinstance(exc, (chrome.ChromeError, zb.NavigationError,
+                        zsettle.Navigated,
                         zb.StillShuttingDown, zb.ConfigMismatch)):
         return ToolError(str(exc), "execution")
     return ToolError(f"browser error: {exc}", "execution")
@@ -172,14 +174,21 @@ def browser_navigate(url=None, timeout_seconds=30):
     return ToolSuccess(page_line(final_url, title))
 
 
+def _settle_note(notices, note=None):
+    """The settle notices, then the tool's own notice, after the header."""
+    lines = list(notices) + ([note] if note else [])
+    return "\n".join(lines) if lines else None
+
+
 def browser_read(selector=None, max_chars=20000, timeout_seconds=30,
                  save_to=None, overwrite=False, preview_chars=500,
-                 project_ctx=None):
+                 settle=False, project_ctx=None):
     try:
         v.check_timeout(timeout_seconds)
         v.check_max_chars(max_chars)
         if selector is not None:
             v.require_str(selector, "selector")
+        settle_options = zsettle.check_settle(settle)
         v.require_browser(state.browser is not None)
         # Read permission: the scratch directory only (U3).
         save_path = _save_path(save_to, project_ctx, overwrite=overwrite,
@@ -190,6 +199,12 @@ def browser_read(selector=None, max_chars=20000, timeout_seconds=30,
 
     async def work(ctx):
         import asyncio
+        from zendriver import cdp
+        notices = []
+        if settle_options is not None:
+            notices = await zsettle.settle(state.tab, cdp, settle_options,
+                                           ctx.deadline, timeout_seconds,
+                                           skipped="nothing was read")
         # Fetch the URL first: no driver call may run after the retry loop,
         # and the URL does not change during a read.
         url = await state.tab.evaluate("location.href")
@@ -213,14 +228,15 @@ def browser_read(selector=None, max_chars=20000, timeout_seconds=30,
                     raise state.DeadlineExpired(
                         f"selector {selector!r} not found")
                 await asyncio.sleep(min(0.1, remaining))
-        return text, url
+        return text, url, notices
 
     try:
-        text, url = state.run_call(work, timeout_s=timeout_seconds)
+        text, url, notices = state.run_call(work, timeout_s=timeout_seconds)
     except Exception as e:
         return _map_error(e)
     return ToolSuccess(_deliver(format_read, url, text, max_chars, save_path,
                                 project_ctx, "browser_read",
+                                note=_settle_note(notices),
                                 overwrite=overwrite,
                                 preview_chars=preview_chars))
 
@@ -461,11 +477,12 @@ def browser_press(key=None, selector=None, modifiers=None, commands=None,
 
 def browser_eval(script=None, max_chars=20000, timeout_seconds=30,
                  save_to=None, save_in_project=False, overwrite=False,
-                 preview_chars=500, project_ctx=None):
+                 preview_chars=500, settle=False, project_ctx=None):
     try:
         v.require_str(script, "script")
         v.check_timeout(timeout_seconds)
         v.check_max_chars(max_chars)
+        settle_options = zsettle.check_settle(settle)
         v.require_browser(state.browser is not None)
         save_path = _save_path(save_to, project_ctx, save_in_project,
                                overwrite, preview_chars)
@@ -475,11 +492,16 @@ def browser_eval(script=None, max_chars=20000, timeout_seconds=30,
 
     async def work(ctx):
         from zendriver import cdp
+        notices = []
+        if settle_options is not None:
+            notices = await zsettle.settle(state.tab, cdp, settle_options,
+                                           ctx.deadline, timeout_seconds)
         state.waiting("the script did not finish")
         json_text, notice = await zeval.evaluate(state.tab, cdp, script)
         state.waiting(None)
         # The URL read shares the call's deadline (timeout_seconds).
-        return json_text, notice, await state.tab.evaluate("location.href")
+        return (json_text, _settle_note(notices, notice),
+                await state.tab.evaluate("location.href"))
 
     try:
         json_text, notice, url = state.run_call(work,

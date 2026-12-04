@@ -1,0 +1,10 @@
+<!doctype html>
+<html>
+<head><title>Leaves on scroll</title><style>body { height: 5000px; }</style></head>
+<body>
+<p>Scrolling this page navigates to page.html.</p>
+<script>
+addEventListener("scroll", () => { location.href = "/page.html"; }, {once: true});
+</script>
+</body>
+</html>

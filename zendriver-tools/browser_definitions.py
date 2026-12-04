@@ -23,6 +23,54 @@ _MAX_CHARS = {
     "minimum": 1,
     "default": 20000,
 }
+_SETTLE = {
+    "anyOf": [
+        {"type": "boolean"},
+        {"type": "object",
+         "properties": {
+             "max_scrolls": {
+                 "type": "integer", "minimum": 0, "default": 30,
+                 "description": "Most scrolls before stopping (default 30, "
+                                "no upper limit); bounds infinite scroll."},
+             "idle_ms": {
+                 "type": "number", "minimum": 0, "default": 300,
+                 "description": "After each scroll, wait until nothing new "
+                                "has loaded for this many milliseconds "
+                                "(default 300). A request still on its way "
+                                "is not seen, so for a slow list raise "
+                                "idle_ms above its slowest batch and "
+                                "max_wait_per_scroll_seconds with it; an "
+                                "idle_ms above max_wait_per_scroll_seconds "
+                                "raises that wait to idle_ms."},
+             "max_wait_per_scroll_seconds": {
+                 "type": "number", "minimum": 0, "default": 1,
+                 "description": "Longest wait after one scroll (default 1)."},
+             "image_wait_seconds": {
+                 "type": "number", "minimum": 0, "default": 2,
+                 "description": "Longest wait for images to finish at the "
+                                "end (default 2)."},
+             "selector": {
+                 "type": "string",
+                 "description": "CSS selector of a scrollable element to "
+                                "scroll instead of the window, for content "
+                                "inside a scrolling panel."},
+         },
+         "additionalProperties": False},
+    ],
+    "default": False,
+    "description": "Before reading, scroll through the page and wait until "
+                   "it stops loading, for lazy images and infinite or "
+                   "lazy-loaded lists (default false). true uses the "
+                   "defaults; an object sets any of max_scrolls, idle_ms, "
+                   "max_wait_per_scroll_seconds, image_wait_seconds and "
+                   "selector, with no upper limits. Settling uses the call's "
+                   "timeout_seconds, keeping 3 s for the read, and scrolls "
+                   "back to where it started. A notice names the limit that "
+                   "was hit and the option to raise: the time limit "
+                   "(timeout_seconds), max_scrolls before the bottom, a "
+                   "scroll still loading after max_wait_per_scroll_seconds, "
+                   "or images not loaded after image_wait_seconds.",
+}
 
 _OPEN_PROMPT = (
     "Browser tools drive a real Chrome. Call browser_open before any other "
@@ -191,7 +239,9 @@ TOOL_DEFINITIONS: Tuple[ToolDefinition, ...] = (
         name="browser_read",
         description=(
             "Read the visible rendered text of the current page, or of one "
-            "element by CSS selector. Output is bounded by max_chars."
+            "element by CSS selector. Output is bounded by max_chars. "
+            "settle=true first scrolls through the page so lazy content "
+            "loads."
         ),
         parameters=_params(
             {
@@ -203,6 +253,7 @@ TOOL_DEFINITIONS: Tuple[ToolDefinition, ...] = (
                 "save_to": _SAVE_TO_SCRATCH,
                 "overwrite": _OVERWRITE,
                 "preview_chars": _PREVIEW_CHARS,
+                "settle": _SETTLE,
             },
             [],
         ),
@@ -341,7 +392,8 @@ TOOL_DEFINITIONS: Tuple[ToolDefinition, ...] = (
             "statement with no value (const x = 1;) returns null with a "
             "notice. A top-level function, symbol, DOM node or circular "
             "value returns a description string: a function's signature, a "
-            "symbol's text, or a class or node name."
+            "symbol's text, or a class or node name. settle=true first "
+            "scrolls through the page so lazy content loads."
         ),
         parameters=_params(
             {
@@ -355,6 +407,7 @@ TOOL_DEFINITIONS: Tuple[ToolDefinition, ...] = (
                 "save_in_project": _SAVE_IN_PROJECT,
                 "overwrite": _OVERWRITE,
                 "preview_chars": _PREVIEW_CHARS,
+                "settle": _SETTLE,
             },
             ["script"],
         ),

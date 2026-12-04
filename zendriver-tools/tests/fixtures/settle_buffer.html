@@ -1,0 +1,33 @@
+<!doctype html>
+<html>
+<head><title>Full buffer</title>
+<script>
+// The resource-timing buffer holds 5 entries and the page fills it, so
+// performance.getEntriesByType('resource') stops growing (spec §6, M10).
+performance.setResourceTimingBufferSize(5);
+</script>
+<style>img { width: 10px; height: 10px; } #spacer { height: 3000px; }</style>
+</head>
+<body>
+<img src="/img.png?fill=1"><img src="/img.png?fill=2"><img src="/img.png?fill=3">
+<img src="/img.png?fill=4"><img src="/img.png?fill=5"><img src="/img.png?fill=6">
+<img src="/img.png?fill=7"><img src="/img.png?fill=8">
+<div id="spacer"></div>
+<div id="chain">0</div>
+<script>
+// When #chain scrolls into view, eight requests run one after another, each
+// answered after 150 ms (well inside idle_ms, 300); #chain counts the ones
+// that finished.
+const chain = document.getElementById("chain");
+const io = new IntersectionObserver(async (entries) => {
+  if (!entries.some((e) => e.isIntersecting)) return;
+  io.disconnect();
+  for (let i = 0; i < 8; i++) {
+    await fetch("/__delay/150/page.html?chain=" + i, {cache: "no-store"});
+    chain.textContent = String(i + 1);
+  }
+});
+io.observe(chain);
+</script>
+</body>
+</html>

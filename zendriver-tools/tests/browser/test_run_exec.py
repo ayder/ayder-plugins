@@ -468,3 +468,84 @@ def test_settle_notices_come_once_per_step(fixture_server, pctx):
                   "reaching the bottom of the page. Raise "
                   "settle.max_scrolls.]",
         "iterations": [[0], [1]]}]
+
+
+# -- vars handover (D48, L2, L9) ----------------------------------------------
+
+def test_the_handover_calls_no_page_function(fixture_server, pctx):
+    """D48: vars reach the script as literals in the one evaluate call; a
+    page that replaced JSON.parse and the array iterator sees nothing of
+    them until the script itself touches the data. (The script runs in the
+    page's world, so what it then does may be seen.)"""
+    base = fixture_server
+    out, _ = _ok(_run(pctx, [
+        {"goto": f"{base}/run_list.html"},
+        {"as": "secret", "eval": "({word: 'TOP' + '-SECRET', n: [1, 2]})"},
+        {"goto": f"{base}/run_handover.html"},
+        {"as": "used", "eval": "vars.secret.word.length + vars.secret.n[1]"},
+        {"as": "seen", "eval": "window.__seen.filter(s => "
+                               "s.includes('TOP' + '-SECRET')).length"},
+    ]))
+    assert out["vars"]["used"] == 12
+    assert out["vars"]["seen"] == 0
+
+
+def test_a_page_watching_the_global_object_sees_nothing(fixture_server,
+                                                        pctx):
+    """Review M3: nothing is put on the global object, so the spy page
+    (which polls for the old symbol) finds nothing, and a page that holds
+    that symbol does not break scripts that name vars."""
+    base = fixture_server
+    out, _ = _ok(_run(pctx, [
+        {"goto": f"{base}/run_list.html"},
+        {"as": "secret", "eval": "'TOP' + '-SECRET'"},
+        {"goto": f"{base}/run_spy.html"},
+        {"as": "first", "eval": "vars.secret.length"},
+        {"as": "second", "eval": "vars.secret.length"},
+        {"as": "spy", "eval": "[window.__stolen, window.__looks > 0]"},
+        {"goto": f"{base}/run_block.html"},
+        {"as": "blocked", "eval": "vars.secret"},
+    ]))
+    v = out["vars"]
+    assert (v["first"], v["second"]) == (10, 10)
+    assert v["spy"] == [None, True]
+    assert v["blocked"] == "TOP-SECRET"
+
+
+def test_a_proto_key_in_collected_data_stays_an_own_property(fixture_server,
+                                                             pctx):
+    out, _ = _ok(_run(pctx, [
+        {"goto": f"{fixture_server}/run_list.html"},
+        {"as": "data", "eval": "JSON.parse('{\"__proto__\": {\"a\": 1}, "
+                               "\"b\": \"x\\u2028y\"}')"},
+        {"as": "back", "eval": "[Object.keys(vars.data), "
+                               "vars.data.__proto__.a, vars.data.b]"},
+    ]))
+    assert out["vars"]["data"] == {"__proto__": {"a": 1}, "b": "x y"}
+    assert out["vars"]["back"] == [["__proto__", "b"], 1, "x y"]
+
+
+def test_stack_columns_on_line_1_ignore_the_handover(fixture_server, pctx):
+    """L2: as browser_eval reports them (one past the agent's column on
+    line 1, from the wrapper's bracket), whether or not vars is named."""
+    _text, partial = _failed(_run(pctx, [
+        {"goto": f"{fixture_server}/run_list.html"},
+        {"as": "x", "eval": "1"},
+        {"eval": "vars; throw new Error('boom')"}]))
+    message = partial["error"]["message"]
+    assert message.startswith("eval failed: Error: boom\n"), message
+    assert "<anonymous>:1:14" in message, message   # `new` is column 13
+
+
+def test_a_script_may_declare_its_own_vars(fixture_server, pctx):
+    """L9: the script's own declaration wins."""
+    out, _ = _ok(_run(pctx, [
+        {"goto": f"{fixture_server}/run_list.html"},
+        {"as": "x", "eval": "1"},
+        {"as": "with_var", "eval": "var vars = {x: 5}; vars.x"},
+        {"as": "with_let", "eval": ["let vars = {x: 6};", "vars.x"]},
+        {"as": "lists_too", "eval": "var lists = 7; [vars.x, lists]"},
+    ]))
+    assert out["vars"]["with_var"] == 5
+    assert out["vars"]["with_let"] == 6
+    assert out["vars"]["lists_too"] == [1, 7]

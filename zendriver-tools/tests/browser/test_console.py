@@ -204,3 +204,16 @@ def test_console_max_entries_on_a_running_browser_says_it_applies_later(
         f"t1 | {url} | Fixture Page | throwaway"]
     assert isinstance(bt.browser_open(url=url, new_tab=True), ToolSuccess)
     assert _flood(10)[1] == _notice(6, 5)
+
+
+def test_one_dropped_entry_is_one_entry(fixture_server):
+    """Phase 4 review L4."""
+    url = fixture_server + "/page.html"
+    assert isinstance(bt.browser_open(url=url, console=True,
+                                      console_max_entries=1), ToolSuccess)
+    assert _flood(1) == [
+        untrusted_line(url),
+        "[Console: 1 older entry was dropped; this tab keeps the last 1 "
+        "(console_max_entries). Raise console_max_entries in browser_open; "
+        "it applies to tabs opened after it is set.]",
+        f"--- {url}", "[log] m1"]

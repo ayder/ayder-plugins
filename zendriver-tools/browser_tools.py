@@ -503,7 +503,8 @@ def browser_console(clear=True, capture=None, timeout_seconds=30):
 
 def dropped_notice(dropped, kept):
     """Spec §8.2 and §2.1: the limit, its value, and how to raise it."""
-    return (f"[Console: {dropped} older entries were dropped; this tab keeps "
+    which = "entry was" if dropped == 1 else "entries were"
+    return (f"[Console: {dropped} older {which} dropped; this tab keeps "
             f"the last {kept} (console_max_entries). Raise "
             f"console_max_entries in browser_open; it applies to tabs opened "
             f"after it is set.]")

@@ -36,7 +36,12 @@ _SETTLE = {
                  "type": "number", "minimum": 0, "default": 300,
                  "description": "After each scroll, wait until nothing new "
                                 "has loaded for this many milliseconds "
-                                "(default 300)."},
+                                "(default 300). A request still on its way "
+                                "is not seen, so for a slow list raise "
+                                "idle_ms above its slowest batch and "
+                                "max_wait_per_scroll_seconds with it; an "
+                                "idle_ms above max_wait_per_scroll_seconds "
+                                "raises that wait to idle_ms."},
              "max_wait_per_scroll_seconds": {
                  "type": "number", "minimum": 0, "default": 1,
                  "description": "Longest wait after one scroll (default 1)."},

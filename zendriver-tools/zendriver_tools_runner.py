@@ -1010,12 +1010,19 @@ class Runner:
     async def _sent_then_closed(self, call, sent):
         """D50 amended: the step's action was sent, then its tab closed, as
         a sign-in or payment popup closes on its button. The step succeeds
-        and its notice goes into notices. The run goes on only in the tab
-        that opened the closed one; another tab, current by the lowest-id
-        rule, may be unrelated, so the run stops there instead."""
+        and its notice goes into notices.
+        - A click, key press, submit or WebMCP call goes on in the tab that
+          opened the closed one, which is now current.
+        - Another current tab may be unrelated, so the run stops there.
+        - A script (an eval step, an if or until condition) may not have
+          caused the close, nor finished: its value is null, and the run
+          stops (final re-check N3)."""
         kind, step, path = sent
         closed, now = call.tab_closed
+        text = state.sent_text(kind, closed, now)
         self._notice(step, path, state.sent_notice(kind, closed, now))
+        if kind == "script" and "eval" in step and "as" in step:
+            self.vars.set(step["as"], None)
         if now is None:
             if call.stopping is not None:
                 try:
@@ -1023,24 +1030,28 @@ class Runner:
                 except Exception:
                     pass
             raise await self._failed(
-                step, path, f"the {kind} was sent; tab {closed} then closed; "
-                "it was the last tab, so the browser stopped. The run "
-                "stopped. Call browser_open to start a browser.",
-                ends="browser")
+                step, path, f"{text}. The run stopped. Call browser_open to "
+                "start a browser.", ends="browser")
+        parts = self._not_run(path)
+        if kind == "script" and ("if" in step or "repeat" in step):
+            # The condition's container did not finish either.
+            parts.insert(0, f"the rest of {path}")
         new = state.current()
-        if (new is not None and call.ts.opener is not None
+        if kind == "script":
+            why = "; a script may not have caused the close, so the run " \
+                "stopped"
+        elif (new is not None and call.ts.opener is not None
                 and call.ts.opener == new.tab.target_id):
             call.ts = new
             call.tab_closed = None
             call.sent = None
             return None
-        parts = self._not_run(path)
+        else:
+            why = f", which did not open tab {closed}, so the run stopped"
         if not parts:
             return None     # nothing was left to run
         raise await self._failed(
-            step, path, f"the {kind} was sent; tab {closed} then closed; the "
-            f"current tab is now {now}, which did not open tab {closed}, so "
-            f"the run stopped. Not run: {', '.join(parts)}.",
+            step, path, f"{text}{why}. Not run: {', '.join(parts)}.",
             ends="browser")
 
     def _limit_failure_kind(self, limit, path):

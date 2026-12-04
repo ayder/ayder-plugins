@@ -567,8 +567,8 @@ def test_a_script_that_closes_its_tab_returns_null(fixture_server):
     _on_done(fixture_server)
     r = bt.browser_eval(script="window.close(); 1")
     assert _ok(r).split("\n") == [
-        "[The script was sent; tab t2 then closed; the current tab is now "
-        "t1.]", "null"]
+        "[The script was sent; tab t2 then closed before it returned, so "
+        "its result was lost; the current tab is now t1.]", "null"]
 
 
 def test_a_run_goes_on_in_the_opener(fixture_server, tmp_path):
@@ -663,6 +663,53 @@ def test_the_next_call_acts_on_the_opener_and_says_so(fixture_server):
         "[The current tab t3 closed; the current tab is now t2.]",
         untrusted_line(f"{base}/tabs_opener.html"),
         '"/tabs_opener.html"']
+
+
+def test_a_run_stops_after_a_script_its_tab_closed_under(fixture_server,
+                                                         tmp_path):
+    """Final re-check N3, the review's timer popup: t2 closes on its own
+    timer while a script step waits. The script did not cause the close, so
+    the run stops instead of going on in the opener."""
+    _on_closer(fixture_server)
+    script = {"steps": [
+        {"eval": "await new Promise(r => setTimeout(r, 3000)); 1",
+         "as": "x"},
+        {"click": "#go"},
+        {"type": "#q", "value": "after the popup"}]}
+    r = bt.browser_run(script=script, save_to="run.json",
+                       project_ctx=_project(tmp_path))
+    assert isinstance(r, ToolError)
+    message = ("the script was sent; tab t2 then closed before it returned, "
+               "so its result was lost; the current tab is now t1; a script "
+               "may not have caused the close, so the run stopped. Not run: "
+               "steps[1], steps[2].")
+    assert message in str(r)
+    saved = json.loads(next(tmp_path.rglob("run.json")).read_text())
+    assert saved["vars"] == {"x": None}
+    assert saved["error"]["step"] == "steps[0]"
+    assert saved["error"]["message"] == message
+    assert [n["notice"] for n in saved["notices"]] == [
+        "[The script was sent; tab t2 then closed before it returned, so its "
+        "result was lost; the current tab is now t1.]"]
+    # The opener got no click and no text.
+    assert _value("[window.__go || 0, q.value]") == [0, ""]
+
+
+def test_an_until_its_tab_closed_under_stops_the_run(fixture_server,
+                                                     tmp_path):
+    """The same for a repeat's until condition."""
+    _on_closer(fixture_server)
+    script = {"steps": [
+        {"repeat": [{"eval": "1"}],
+         "until": "await new Promise(r => setTimeout(r, 3000)); true"},
+        {"click": "#go"}]}
+    r = bt.browser_run(script=script, project_ctx=_project(tmp_path))
+    assert isinstance(r, ToolError)
+    assert ("the script was sent; tab t2 then closed before it returned, so "
+            "its result was lost; the current tab is now t1; a script may "
+            "not have caused the close, so the run stopped. Not run: the "
+            "rest of steps[0], steps[1].") in str(r)
+    assert _value("window.__go || 0") == 0
 
 
 def _run_ok(r):

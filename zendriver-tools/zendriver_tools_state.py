@@ -67,14 +67,22 @@ class TabClosed(Exception):
         super().__init__(text)
 
 
-def sent_notice(kind, closed, now):
-    """D50 amended (phase 4 re-check N1): the call's action was sent, then
-    its tab closed, as a sign-in or payment popup closes on its button."""
+def sent_text(kind, closed, now):
+    """D50 amended (phase 4 re-check N1, final re-check N3): the call's
+    action was sent, then its tab closed, as a sign-in or payment popup
+    closes on its button. A script's result was lost with the tab."""
+    then = f"tab {closed} then closed"
+    if kind == "script":
+        then += " before it returned, so its result was lost"
     if now is None:
-        return (f"[The {kind} was sent; tab {closed} then closed; it was the "
-                "last tab, so the browser stopped.]")
-    return (f"[The {kind} was sent; tab {closed} then closed; the current "
-            f"tab is now {now}.]")
+        return (f"the {kind} was sent; {then}; it was the last tab, so the "
+                "browser stopped")
+    return f"the {kind} was sent; {then}; the current tab is now {now}"
+
+
+def sent_notice(kind, closed, now):
+    text = sent_text(kind, closed, now)
+    return f"[{text[0].upper()}{text[1:]}.]"
 
 
 class SentThenClosed(Exception):

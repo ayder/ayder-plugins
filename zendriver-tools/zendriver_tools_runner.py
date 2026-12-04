@@ -1383,6 +1383,8 @@ class Runner:
                 raise actions.ActionError(
                     f"switch_tab: no open tab has the id {target!r}. "
                     f"{self._open_tabs()}")
+        # A tab the page just opened may still be being set up (plan 5.9).
+        await zb.adoptions()
         state.waiting(None)
         state.make_current(ts)
         self._remember()

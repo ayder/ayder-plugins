@@ -730,16 +730,33 @@ async def _on_target_created(event):
 
 async def adopt(info):
     """Register a page target that has no tab yet, once, however many
-    callers ask (the handler and browser_tabs's reconcile)."""
-    if state.browser is None or _known(info.target_id):
+    callers ask (the handler and browser_tabs's reconcile). A tab is
+    registered before its set-up ends (capture, focus emulation, device,
+    WebMCP, bringing the current tab back), so a set-up in flight is waited
+    for even when the tab is known: a call that lists or switches tabs then
+    sees them set up (advice-5, plan 5.9). The call's deadline bounds the
+    wait."""
+    if state.browser is None:
         return
     task = _adopting.get(info.target_id)
     if task is None:
+        if _known(info.target_id):
+            return
         task = asyncio.ensure_future(_adopt(info))
         _adopting[info.target_id] = task
         task.add_done_callback(
             lambda _t, tid=info.target_id: _adopting.pop(tid, None))
     await asyncio.shield(task)
+
+
+async def adoptions():
+    """Wait for every tab set-up in flight, for a call that switches to a
+    tab it did not list first (browser_run's switch_tab; plan 5.9). The
+    call's deadline bounds the wait."""
+    tasks = list(_adopting.values())
+    if tasks:
+        await asyncio.gather(*(asyncio.shield(t) for t in tasks),
+                             return_exceptions=True)
 
 
 async def _adopt(info):

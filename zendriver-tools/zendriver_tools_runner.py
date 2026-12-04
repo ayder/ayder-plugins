@@ -964,7 +964,8 @@ class Runner:
         how = f" (exit code {code})"
         return await self._failed(
             step, path, f"Chrome is no longer running{how}; the run stopped. "
-            "Start a browser again with browser_open.", ends="browser")
+            "Call browser_close, then browser_open to start a browser again.",
+            ends="browser")
 
     def _limit_failure_kind(self, limit, path):
         """What a deadline ends: the run, a container, or only the step."""

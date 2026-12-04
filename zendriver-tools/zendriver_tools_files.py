@@ -14,7 +14,9 @@ A path may not leave its base, symlinks resolved first. An existing file is
 replaced only with overwrite, by a temporary file renamed over it; a folder
 is never replaced.
 """
+import json
 import os
+import re
 import secrets
 from pathlib import Path
 
@@ -23,6 +25,28 @@ RESULTS = (".ayder", "browser", "results")
 
 class SaveRefused(Exception):
     """A save_to path, or a spill folder, that may not be written."""
+
+
+# A lone half of a surrogate pair, such as '😀'.slice(0, 1) gives: UTF-8
+# cannot encode it, so no file write or answer may carry it raw (review N1).
+_SURROGATE = re.compile("[\ud800-\udfff]")
+
+
+def escape_surrogates(json_text):
+    """JSON text with each lone surrogate written as its \\udXXX escape:
+    valid JSON that loses nothing. In JSON text from json.dumps such a
+    character can only be inside a string."""
+    return _SURROGATE.sub(lambda m: "\\u%04x" % ord(m.group()), json_text)
+
+
+def replace_surrogates(text):
+    """Plain text with each lone surrogate replaced by U+FFFD."""
+    return _SURROGATE.sub("\ufffd", text)
+
+
+def json_text(value):
+    """json.dumps(value, ensure_ascii=False), safe to encode as UTF-8."""
+    return escape_surrogates(json.dumps(value, ensure_ascii=False))
 
 
 def _real(path):

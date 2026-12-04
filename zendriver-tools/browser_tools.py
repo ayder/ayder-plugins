@@ -73,6 +73,12 @@ def _deliver(fmt, url, payload, max_chars, save_path, project_ctx, tool,
     inline output with its spill, so the result of a call that ran is
     never dropped (spec §3.1, review H1)."""
     extra = {"header": header} if header else {}
+    # Text UTF-8 can encode (review N1): page text gets U+FFFD for a lone
+    # surrogate, JSON its escape.
+    payload = (zf.replace_surrogates if fmt is format_read
+               else zf.escape_surrogates)(payload)
+    if note is not None:
+        note = zf.replace_surrogates(note)
     if save_path is not None:
         try:
             write = zf.write_replace if overwrite else zf.write_new
@@ -632,7 +638,7 @@ def browser_run(script=None, script_path=None, max_chars=20000,
             startup=state.browser is None, cleanup=process.cleanup_launch)
     except Exception as e:
         return _map_error(e)
-    payload = json.dumps(output, ensure_ascii=False)
+    payload = zf.json_text(output)
     notes = _run_notes(runner, started[0])
     if output["error"] is None:
         return ToolSuccess(_deliver(
@@ -665,4 +671,4 @@ def browser_run(script=None, script_path=None, max_chars=20000,
         else:
             lines.append(f"[The partial output (vars collected so far, "
                          f"errors, error) is in {where}.]")
-    return ToolError("\n".join(lines), "execution")
+    return ToolError(zf.replace_surrogates("\n".join(lines)), "execution")

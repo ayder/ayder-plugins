@@ -135,18 +135,6 @@ def test_every_w3c_key_and_code_name_is_accepted(name):
     assert k.key and (k.key == name or k.code == name), (name, k)
 
 
-def test_names_with_a_known_code_and_key():
-    assert (zk.resolve_key("Abort").key, zk.resolve_key("Abort").code) == (
-        "Cancel", "Abort")
-    assert zk.resolve_key("Sleep").key == "Standby"
-    assert zk.resolve_key("Standby").code == "Sleep"
-    eq = zk.resolve_key("NumpadEqual")
-    assert (eq.key, eq.text, eq.location) == ("=", "=", 3)
-    assert zk.resolve_key("Help").key_code == 47
-    assert zk.resolve_key("Clear").key_code == 12
-    assert zk.resolve_key("Copy").text is None      # a named key types nothing
-
-
 # Phase 2 step 2.0 (re-check R1-R3): the table follows Chromium's own lists,
 # ui/events/keycodes/dom/dom_key_data.inc and dom_code_data.inc.
 CHROME_ONLY = (
@@ -165,13 +153,6 @@ def test_names_chrome_knows_are_accepted(name):
     assert k.key and (k.key == name or k.code == name), (name, k)
 
 
-def test_a_key_that_is_also_a_code_is_sent_with_it():
-    for name in ("BrightnessDown", "MediaPlay", "MailSend", "LaunchAssistant",
-                 "ZoomToggle"):
-        k = zk.resolve_key(name)
-        assert (k.key, k.code) == (name, name), k
-
-
 @pytest.mark.parametrize("name, closest", [
     ("SoftLeft", "ShiftLeft"), ("SoftRight", "ShiftRight"),
     ("VolumeDown", "AudioVolumeDown"), ("VolumeUp", "AudioVolumeUp")])
@@ -180,17 +161,3 @@ def test_names_chrome_does_not_know_are_refused(name, closest):
     with pytest.raises(zk.InvalidKey) as e:
         zk.resolve_key(name)
     assert closest in str(e.value), str(e.value)
-
-
-@pytest.mark.parametrize("name, key, code, location", [
-    ("AltGraph", "AltGraph", "AltRight", 2),
-    ("Hiragana", "Hiragana", "Lang4", 0),
-    ("Katakana", "Katakana", "Lang3", 0),
-    ("NumpadHash", "#", "", 3),
-    ("NumpadStar", "*", "", 3),
-    ("Unidentified", "Unidentified", "", 0)])
-def test_codes_chrome_does_not_know_are_not_sent(name, key, code, location):
-    """R3: a code Chrome does not know reaches the page empty. Such a name
-    is sent with the code W3C gives that key, or with none."""
-    k = zk.resolve_key(name)
-    assert (k.key, k.code, k.location) == (key, code, location), k

@@ -30,6 +30,15 @@ NAMED = [(n, n, n, c, 0) for n, c in [
     ("MediaPlay", "MediaPlay", "MediaPlay", 0, 0),
     ("Abort", "Cancel", "Abort", 3, 0),
     ("NumpadEqual", "=", "NumpadEqual", 0, 3),
+    ("Sleep", "Standby", "Sleep", 95, 0),
+    # phase 2 step 2.0: a key that is also a code, and the codes Chrome
+    # does not know replaced by W3C's code for the key, or by none
+    ("BrightnessDown", "BrightnessDown", "BrightnessDown", 0, 0),
+    ("AltGraph", "AltGraph", "AltRight", 225, 2),
+    ("Hiragana", "Hiragana", "Lang4", 242, 0),
+    ("Katakana", "Katakana", "Lang3", 241, 0),
+    ("NumpadHash", "#", "", 0, 3),
+    ("NumpadStar", "*", "", 106, 3),
 ]
 
 

@@ -704,3 +704,19 @@ def test_a_literal_screenshot_path_in_a_loop_names_the_fix(fixture_server,
         "of the step its own file with ${…} in the path, such as "
         "\"shots/${n}.png\", or set \"overwrite\": true on the step.")
     assert partial["vars"]["shot"] == [str(path), None]
+
+
+def test_a_relative_goto_from_page_data_follows_the_page(fixture_server,
+                                                         pctx):
+    """Review L5: an href attribute read off the page is resolved against
+    the current page, as the browser would."""
+    base = fixture_server
+    out, _ = _ok(_run(pctx, [
+        {"goto": f"{base}/run_list.html"},
+        {"as": "links", "eval": "[...document.querySelectorAll('a.item')]"
+                                ".map(a => a.getAttribute('href'))"},
+        {"for_each": "links", "as": "link", "steps": [
+            {"as": "page", "goto": "${link}"}]}]))
+    assert out["vars"]["links"][0] == "run_item.html?n=1"
+    assert out["vars"]["page"] == [f"{base}/run_item.html?n={n}"
+                                   for n in (1, 2, 3)]

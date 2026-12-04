@@ -21,6 +21,7 @@ import re
 
 import asyncio
 import time
+import urllib.parse
 
 import zendriver_tools_actions as actions
 import zendriver_tools_keys as zkeys
@@ -1061,13 +1062,20 @@ class Runner:
         if action == "goto":
             raw = step["goto"]
             url = sub(raw)
-            # A URL from page data: only http and https (§4.4).
-            if url != raw and not url.startswith(("http://", "https://")):
-                raise actions.ActionError(
-                    f"goto {url!r} is not an http:// or https:// URL; it was "
-                    "not opened")
             if state.browser is None:
                 raise actions.ActionError("no browser is running")
+            if url != raw:
+                # A URL from page data, such as an href read off the page:
+                # a relative one is resolved against the current page
+                # (review L5), and the result must be http or https (§4.4).
+                given = url
+                url = urllib.parse.urljoin(
+                    await state.tab.evaluate("location.href"), url)
+                if urllib.parse.urlsplit(url).scheme.lower() not in (
+                        "http", "https"):
+                    raise actions.ActionError(
+                        f"goto {given!r} is not an http:// or https:// URL; "
+                        "it was not opened")
             final, _title = await actions.navigate(deadline, url)
             return final
         if state.browser is None:

@@ -17,6 +17,7 @@ import zendriver_tools_browser as zb
 import zendriver_tools_chrome as chrome
 import zendriver_tools_eval as zeval
 import zendriver_tools_files as zf
+import zendriver_tools_keys as zkeys
 import zendriver_tools_process as process
 import zendriver_tools_profiles as profiles
 import zendriver_tools_state as state
@@ -233,11 +234,12 @@ def browser_click(selector=None, timeout_seconds=30):
     return ToolSuccess(page_line(url, title))
 
 
-def browser_type(selector=None, value=None, timeout_seconds=30):
+def browser_type(selector=None, value=None, timeout_seconds=30, submit=False):
     try:
         v.require_str(selector, "selector")
         if not isinstance(value, str):
             raise v.ValidationError("value is required and must be a string")
+        v.check_bool(submit, "submit")
         v.check_timeout(timeout_seconds)
         v.require_browser(state.browser is not None)
     except v.ValidationError as e:
@@ -278,11 +280,13 @@ def browser_type(selector=None, value=None, timeout_seconds=30):
     focused = ("(() => { const el = window[" + key + "];"
                " return !!el && document.activeElement === el; })()")
     # Post-check: compare the field's value in-page and return only whether it
-    # matches and the length present — never either value.
+    # matches, the length present and whether the field still has focus —
+    # never either value.
     post = ("(() => { const el = window[" + key + "]; delete window[" + key + "];"
             " if (!el || typeof el.value !== 'string')"
-            "   return {match: false, len: -1};"
-            " return {match: el.value === " + val + ", len: el.value.length}; })()")
+            "   return {match: false, len: -1, focused: false};"
+            " return {match: el.value === " + val + ", len: el.value.length,"
+            " focused: document.activeElement === el}; })()")
 
     last_reason = ["not found"]
 
@@ -308,10 +312,25 @@ def browser_type(selector=None, value=None, timeout_seconds=30):
         if value:
             await state.tab.send(cdp.input_.insert_text(value))
         result = await state.tab.evaluate(post)
-        if result.get("match"):
+        if not result.get("match"):
+            return "mismatch", result.get("len", 0)
+        if not submit:
             return "ok", result.get("len", 0)
-        return "mismatch", result.get("len", 0)
+        # submit (spec §8.3): Enter in the same field, only while it still
+        # has focus, then the navigation wait of §5.2.
+        if not result.get("focused"):
+            return "focus_moved", result.get("len", 0)
+        enter = zkeys.resolve_key("Enter")
 
+        async def press():
+            await zkeys.dispatch(state.tab, cdp, enter)
+
+        await zb.wait_after_action(state.tab, ctx.deadline, press)
+        page[0] = (await state.tab.evaluate("location.href"),
+                   await state.tab.evaluate("document.title"))
+        return "ok", result.get("len", 0)
+
+    page = [None]
     try:
         outcome, length = state.run_call(work, timeout_s=timeout_seconds)
     except state.DeadlineExpired:
@@ -328,7 +347,16 @@ def browser_type(selector=None, value=None, timeout_seconds=30):
         return ToolError(
             f"The field did not retain the requested text "
             f"({length} characters present).", "execution")
-    return ToolSuccess(f"{selector} | {length} characters typed")
+    if outcome == "focus_moved":
+        return ToolError(
+            "Focus left the field after typing; Enter was not pressed.",
+            "execution")
+    typed = f"{selector} | {length} characters typed"
+    if page[0] is None:
+        return ToolSuccess(typed)
+    url, title = page[0]
+    return ToolSuccess(f"{untrusted_line(url)}\n{typed}\n"
+                       f"{state.current_tab_id()} | {url} | {title}")
 
 
 def browser_eval(script=None, max_chars=20000, timeout_seconds=30,

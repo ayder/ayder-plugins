@@ -21,7 +21,7 @@ SUPPORTED_PARAMS = {
     "browser_navigate": {"url", "timeout_seconds"},
     "browser_read": {"selector", "max_chars", "timeout_seconds", "save_to"},
     "browser_click": {"selector", "timeout_seconds"},
-    "browser_type": {"selector", "value", "timeout_seconds"},
+    "browser_type": {"selector", "value", "timeout_seconds", "submit"},
     "browser_eval": {"script", "max_chars", "timeout_seconds", "save_to",
                      "save_in_project"},
     "browser_console": {"clear", "capture"},

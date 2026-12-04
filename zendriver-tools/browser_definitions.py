@@ -206,7 +206,11 @@ TOOL_DEFINITIONS: Tuple[ToolDefinition, ...] = (
             "Replace the value of the first visible text field matched by a "
             "CSS selector. "
             "Returns the selector and the number of characters typed, never "
-            "the value itself. Never type passwords or one-time codes."
+            "the value itself. The field keeps focus afterwards, so a "
+            "following browser_press reaches it. submit=true then presses a "
+            "real Enter in the field, which submits forms and searches, and "
+            "waits for the page it opens; on a signed-in profile ask the "
+            "user before submitting. Never type passwords or one-time codes."
         ),
         parameters=_params(
             {
@@ -214,6 +218,12 @@ TOOL_DEFINITIONS: Tuple[ToolDefinition, ...] = (
                              "description": "CSS selector of the input field."},
                 "value": {"type": "string",
                           "description": "Text to type (replaces the field)."},
+                "submit": {"type": "boolean",
+                           "description": "Press Enter in the field after "
+                                          "typing, only if it still has focus, "
+                                          "and wait for the page that opens "
+                                          "(default false). Submits a form.",
+                           "default": False},
                 "timeout_seconds": _TIMEOUT,
             },
             ["selector", "value"],

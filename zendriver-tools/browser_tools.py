@@ -170,6 +170,11 @@ def _missing_driver(exc):
 def _map_error(exc):
     if isinstance(exc, state.TabClosed):
         return ToolError(str(exc), "execution")
+    if isinstance(exc, state.SentThenClosed):
+        # The action went through; its tab closing was its result (D50
+        # amended). A script's value was lost with the tab: null.
+        text = str(exc) + ("\nnull" if exc.kind == "script" else "")
+        return ToolSuccess(text)
     if _missing_driver(exc):
         return ToolError(MISSING_DRIVER, "execution")
     if not isinstance(exc, BrowserLost):

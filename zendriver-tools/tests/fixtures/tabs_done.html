@@ -1,0 +1,17 @@
+<!doctype html>
+<html>
+<head><title>Done</title></head>
+<body>
+<!-- A popup that closes itself on its own last action, as a sign-in or
+     payment popup does (D50 amended). Each action is counted in the
+     opener first, so a test can see that it went through exactly once. -->
+<h1>Done</h1>
+<button id="done"
+        onclick="opener.__done = (opener.__done || 0) + 1; window.close()">
+  done</button>
+<form id="f" onsubmit="opener.__submits = (opener.__submits || 0) + 1;
+                       opener.__sent = q.value; window.close(); return false">
+  <input id="q" type="text">
+</form>
+</body>
+</html>

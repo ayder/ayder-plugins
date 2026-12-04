@@ -497,3 +497,105 @@ def test_a_tab_opened_from_outside_is_listed_and_left_in_front(
         f"t2 | {base}/search.html | Search Box"])
     assert _front() == ["t2"]
     assert _value("location.pathname") == "/page.html"
+
+
+# -- an action that closes its own tab (D50 amended, re-check N1) -------------
+
+def _on_done(base, first=None):
+    """The opener (t1, or t2 after an unrelated `first` page in t1) opens
+    the done popup, and the agent switches to it."""
+    if first is not None:
+        _ok(bt.browser_open(url=first))
+        _ok(bt.browser_open(url=f"{base}/tabs_opener.html", new_tab=True))
+    else:
+        _ok(bt.browser_open(url=f"{base}/tabs_opener.html"))
+    _ok(bt.browser_click(selector="#done-popup"))
+    rows = _rows(bt.browser_tabs())
+    popup = rows[-1].split(" | ")[0]
+    _ok(bt.browser_tabs(switch_to=popup))
+    return popup
+
+
+def _opener_saw(script):
+    _ok(bt.browser_tabs(switch_to="t1"))
+    return _value(script)
+
+
+@pytest.mark.parametrize("console", [None, False])
+def test_a_click_that_closes_its_tab_succeeds(fixture_server, console):
+    _ok(bt.browser_open(url=f"{fixture_server}/tabs_opener.html",
+                        console=console))
+    _ok(bt.browser_click(selector="#done-popup"))
+    _ok(bt.browser_tabs(switch_to="t2"))
+    r = bt.browser_click(selector="#done")
+    assert _ok(r) == ("[The click was sent; tab t2 then closed; the current "
+                      "tab is now t1.]")
+    assert _opener_saw("[window.__done, window.__submits || 0]") == [1, 0]
+
+
+def test_a_submit_that_closes_its_tab_succeeds(fixture_server):
+    _on_done(fixture_server)
+    r = bt.browser_type(selector="#q", value="sent", submit=True)
+    assert _ok(r) == ("[The form submit was sent; tab t2 then closed; the "
+                      "current tab is now t1.]")
+    assert _opener_saw("[window.__submits, window.__sent, "
+                       "window.__done || 0]") == [1, "sent", 0]
+
+
+def test_a_script_that_closes_its_tab_returns_null(fixture_server):
+    _on_done(fixture_server)
+    r = bt.browser_eval(script="window.close(); 1")
+    assert _ok(r).split("\n") == [
+        "[The script was sent; tab t2 then closed; the current tab is now "
+        "t1.]", "null"]
+
+
+def test_a_run_goes_on_in_the_opener(fixture_server, tmp_path):
+    _on_done(fixture_server)
+    script = {"steps": [{"click": "#done"},
+                        {"eval": "[window.__done, location.pathname]",
+                         "as": "seen"}]}
+    out = _run_ok(bt.browser_run(script=script,
+                                 project_ctx=_project(tmp_path)))
+    assert out["vars"]["seen"] == [1, "/tabs_opener.html"]
+    assert out["notices"] == [{
+        "step": "steps[0]", "name": None,
+        "notice": "[The click was sent; tab t2 then closed; the current "
+                  "tab is now t1.]",
+        "iterations": None}]
+
+
+def test_a_run_stops_when_the_new_current_tab_did_not_open_the_popup(
+        fixture_server, tmp_path):
+    """Probe J's layout: t1 an unrelated page, t2 the opener, t3 the popup.
+    The lowest-id rule makes t1 current, which the run was not written
+    for."""
+    base = fixture_server
+    assert _on_done(base, first=f"{base}/tabs_opener.html") == "t3"
+    script = {"steps": [{"click": "#done"},
+                        {"click": "#go"},
+                        {"type": "#q", "value": "meant for the opener"}]}
+    r = bt.browser_run(script=script, save_to="run.json",
+                       project_ctx=_project(tmp_path))
+    assert isinstance(r, ToolError)
+    message = ("the click was sent; tab t3 then closed; the current tab is "
+               "now t1, which did not open tab t3, so the run stopped. Not "
+               "run: steps[1], steps[2].")
+    assert message in str(r)
+    saved = json.loads(next(tmp_path.rglob("run.json")).read_text())
+    assert saved["error"]["step"] == "steps[0]"
+    assert saved["error"]["message"] == message
+    assert [n["notice"] for n in saved["notices"]] == [
+        "[The click was sent; tab t3 then closed; the current tab is now "
+        "t1.]"]
+    # t1 got nothing; the opener, t2, got the one click.
+    assert _value("[window.__go || 0, q.value, window.__done || 0]") == [
+        0, "", 0]
+    _ok(bt.browser_tabs(switch_to="t2"))
+    assert _value("window.__done") == 1
+
+
+def _run_ok(r):
+    """A run's output object: the last line of a success, after the
+    untrusted line and any notes."""
+    return json.loads(_ok(r).split("\n")[-1])

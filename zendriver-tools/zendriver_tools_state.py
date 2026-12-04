@@ -67,6 +67,35 @@ class TabClosed(Exception):
         super().__init__(text)
 
 
+def sent_notice(kind, closed, now):
+    """D50 amended (phase 4 re-check N1): the call's action was sent, then
+    its tab closed, as a sign-in or payment popup closes on its button."""
+    if now is None:
+        return (f"[The {kind} was sent; tab {closed} then closed; it was the "
+                "last tab, so the browser stopped.]")
+    return (f"[The {kind} was sent; tab {closed} then closed; the current "
+            f"tab is now {now}.]")
+
+
+class SentThenClosed(Exception):
+    """The call's action was sent and then its tab closed: the call
+    succeeded (D50 amended). `kind` is "click", "key press", "form submit"
+    or "script"."""
+
+    def __init__(self, kind, closed, now):
+        self.kind = kind
+        super().__init__(sent_notice(kind, closed, now))
+
+
+def action_sent(kind):
+    """Record that the running call's action has been sent to its tab
+    (D50 amended): a tab that closes after this closed because of it. In
+    browser_run the running step is recorded with it."""
+    call = current_call
+    if call is not None and call.tab_closed is None:
+        call.sent = (kind, call.step)
+
+
 current_call = None     # the CallCtx holding the lock, if any
 
 # Set when the current tab closed by itself between calls and another tab
@@ -90,6 +119,7 @@ class TabState:
         self.console_capture = capture
         self.webmcp_tools = {}
         self.url = ""               # the main frame's URL (spec §8.2)
+        self.opener = None          # the target id of the tab that opened it
 
     def log(self, level, text):
         """Keep an entry with the page that logged it (spec §8.2): the
@@ -287,6 +317,10 @@ class CallCtx:
         self.tab_closed = None
         # The browser's stop, when the call's tab was the last one.
         self.stopping = None
+        # (kind, step) once the call's action was sent (D50 amended); step
+        # is browser_run's (step, path) running then, else None.
+        self.sent = None
+        self.step = None
 
     async def tab_closed_after(self, exc):
         """After the work failed with `exc`: True when the call's tab
@@ -406,12 +440,12 @@ async def _guarded(work, ctx, cleanup_end, startup, cleanup):
                 if ctx.tab_closed is None or me.cancelling():
                     raise
                 await _wait_stop(ctx)
-                raise TabClosed(*ctx.tab_closed) from None
+                raise _closed(ctx) from None
             except Exception as exc:
                 if not await ctx.tab_closed_after(exc):
                     raise
                 await _wait_stop(ctx)
-                raise TabClosed(*ctx.tab_closed) from None
+                raise _closed(ctx) from None
         except BaseException:
             if startup and ctx.launch_began:
                 global cleanup_pending
@@ -436,6 +470,14 @@ async def _guarded(work, ctx, cleanup_end, startup, cleanup):
             current_call = None
         if not ownership_transferred:
             _lock.release()
+
+
+def _closed(ctx):
+    """The call's tab closed: a failure, unless the call's own action had
+    been sent (D50 amended)."""
+    if ctx.sent is not None:
+        return SentThenClosed(ctx.sent[0], *ctx.tab_closed)
+    return TabClosed(*ctx.tab_closed)
 
 
 async def _wait_stop(ctx):

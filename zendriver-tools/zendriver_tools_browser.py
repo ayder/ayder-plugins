@@ -720,6 +720,7 @@ async def _adopt(info):
     source = opener or state.current()
     capture = source.console_capture if source is not None else False
     ts = state.add_tab(tab, capture)
+    ts.opener = info.opener_id
     await setup_tab(tab, capture, discard=False)
     await setup_device(tab, state.device_setting)
     if state.webmcp_setting:

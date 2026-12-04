@@ -121,6 +121,9 @@ _ROUTINE = r"""async (o) => {
   const start = top();
   let scrolls = 0, flat = 0, last = height(), stopped = "bottom";
   try {
+    // Let the page's observers see the starting view before it scrolls
+    // away: lazy content already in view loads too.
+    await Promise.race([frame().then(frame), sleep(100)]);
     for (;;) {
       if (left() <= 0) { stopped = "time"; break; }
       if (flat >= 2) break;

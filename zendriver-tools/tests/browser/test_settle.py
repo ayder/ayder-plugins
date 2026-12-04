@@ -78,6 +78,15 @@ def test_lazy_images_load(open_page):
 
 
 @pytest.mark.browser
+def test_settle_right_after_open_loads_the_first_screen_too(open_page):
+    """The page's observers see the starting view before settle scrolls
+    away from it, so its lazy images load as well."""
+    url = open_page("settle_lazy.html")
+    r = bt.browser_eval(script=EMPTY_SRC, settle=True)
+    assert _lines(r) == [untrusted_line(url), "0"]
+
+
+@pytest.mark.browser
 def test_settle_false_is_today(open_page):
     open_page("settle_lazy.html")
     plain = str(bt.browser_eval(script=EMPTY_SRC))

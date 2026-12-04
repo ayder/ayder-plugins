@@ -32,9 +32,11 @@ The browser is a desktop by default: a 1920x1080 window, which leaves pages a vi
   - Raise `max_scrolls` when you need more of an infinite list than 30 screens hold: `settle={"max_scrolls": 100}`, with a higher `timeout_seconds`.
   - Set `selector` when the content scrolls inside a panel rather than the page (a results list beside a map, a chat, a sidebar): `settle={"selector": "#results"}`. Find the panel with `browser_eval`: the element whose `scrollHeight` is larger than its `clientHeight` and whose style has `overflow-y: auto` or `scroll`.
   - Raise `idle_ms` or `max_wait_per_scroll_seconds` for a slow site whose content arrives late after each scroll.
-- Two notices say settling stopped early; the content is still returned:
+- A notice says when settling hit a limit; the content is still returned, and settling still scrolls back:
   - `[Settle stopped at its time limit (timeout_seconds=…) …]`: raise `timeout_seconds`.
-  - `[Settle stopped after N scrolls (max_scrolls) …]`: the page still had more below; raise `settle.max_scrolls` if you need it.
+  - `[Settle stopped after N scrolls (max_scrolls) before reaching the bottom of the page …]`: raise `settle.max_scrolls` if you need what is further down.
+  - `[Settle: the page was still loading after 1 s (max_wait_per_scroll_seconds) at N scrolls …]`: a slow site, or one that never stops loading (ads, live updates). Raise `settle.max_wait_per_scroll_seconds` if content arrives late.
+  - `[Settle: N images had not loaded after 2 s (image_wait_seconds) …]`: raise `settle.image_wait_seconds` if you need the images themselves; their addresses are usually there already.
 - **Lazy images.** After settling, read each image's address in this order: `img.currentSrc || img.src`, then the common lazy attributes `data-src`, `data-lazy`, `data-original` and `srcset`, then any attribute whose name ends in `src` (some sites use their own, such as `xsrc`):
   `[...document.images].map(i => i.currentSrc || i.src || i.dataset.src || i.dataset.lazy || i.dataset.original || (i.srcset || '').trim().split(/\s+/)[0] || ([...i.attributes].find(a => /src$/i.test(a.name) && a.value) || {}).value || null)`
 

@@ -60,9 +60,11 @@ _SETTLE = {
                    "max_wait_per_scroll_seconds, image_wait_seconds and "
                    "selector, with no upper limits. Settling uses the call's "
                    "timeout_seconds, keeping 3 s for the read, and scrolls "
-                   "back to where it started. A notice says when it stopped "
-                   "at the time limit (raise timeout_seconds) or at "
-                   "max_scrolls on a page still growing (raise max_scrolls).",
+                   "back to where it started. A notice names the limit that "
+                   "was hit and the option to raise: the time limit "
+                   "(timeout_seconds), max_scrolls before the bottom, a "
+                   "scroll still loading after max_wait_per_scroll_seconds, "
+                   "or images not loaded after image_wait_seconds.",
 }
 
 _OPEN_PROMPT = (

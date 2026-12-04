@@ -40,8 +40,21 @@ def time_notice(timeout_seconds):
 
 
 def scrolls_notice(max_scrolls):
-    return (f"[Settle stopped after {max_scrolls} scrolls (max_scrolls); the "
-            f"page was still growing. Raise settle.max_scrolls.]")
+    return (f"[Settle stopped after {max_scrolls} scrolls (max_scrolls) before "
+            f"reaching the bottom of the page. Raise settle.max_scrolls.]")
+
+
+def busy_notice(seconds, scrolls):
+    return (f"[Settle: the page was still loading after {seconds} s "
+            f"(max_wait_per_scroll_seconds) at {scrolls} "
+            f"scroll{'' if scrolls == 1 else 's'}. Raise "
+            f"settle.max_wait_per_scroll_seconds.]")
+
+
+def images_notice(count, seconds):
+    return (f"[Settle: {count} image{' had' if count == 1 else 's had'} not "
+            f"loaded after {seconds} s (image_wait_seconds). Raise "
+            f"settle.image_wait_seconds.]")
 
 
 def _number(value, name):
@@ -83,7 +96,9 @@ def check_settle(value):
 
 
 # Runs in the page. Returns {missing: true} when the selector matches
-# nothing, else {stopped: "bottom" | "max_scrolls" | "time", scrolls}.
+# nothing, else {stopped: "bottom" | "max_scrolls" | "time", scrolls,
+# busy: the scrolls whose wait reached per_scroll_ms while resources kept
+# finishing, pending: the images still loading when image_ms ran out}.
 _ROUTINE = r"""async (o) => {
   const now = () => performance.now();
   const end = now() + o.budget_ms;
@@ -108,18 +123,24 @@ _ROUTINE = r"""async (o) => {
   // After a scroll that moved: let scroll handlers and IntersectionObservers
   // run. Then wait until no new resource has finished for idle_ms, or
   // per_scroll_ms at most.
+  // Returns true when the wait reached per_scroll_ms (not the budget)
+  // while new resources kept finishing.
   const quiet = async (moved) => {
     if (moved) await Promise.race([frame().then(frame), sleep(100)]);
+    const capped = o.per_scroll_ms <= left();
     const stop = now() + Math.min(o.per_scroll_ms, Math.max(0, left()));
+    const first = count;
     let seen = count, since = now();
     while (now() < stop) {
       await sleep(Math.min(25, stop - now()));
       if (count !== seen) { seen = count; since = now(); }
-      else if (now() - since >= o.idle_ms) break;
+      else if (now() - since >= o.idle_ms) return false;
     }
+    return capped && count !== first;
   };
   const start = top();
   let scrolls = 0, flat = 0, last = height(), stopped = "bottom";
+  let busy = 0, pending = 0;
   try {
     // Let the page's observers see the starting view before it scrolls
     // away: lazy content already in view loads too.
@@ -131,16 +152,18 @@ _ROUTINE = r"""async (o) => {
       const before = top();
       setTop(before + Math.max(1, view()));
       scrolls++;
-      await quiet(top() !== before);
+      if (await quiet(top() !== before)) busy++;
       const h = height();
       if (h > last) { last = h; flat = 0; }
       else if (atBottom()) flat++;
     }
     if (stopped !== "time") {
       const stop = now() + Math.min(o.image_ms, Math.max(0, left()));
-      while ([...document.images].some((i) => !i.complete)) {
+      const loading = () => [...document.images].filter((i) => !i.complete);
+      while (loading().length) {
         if (now() >= stop) {
           if (left() <= 0) stopped = "time";
+          else pending = loading().length;
           break;
         }
         await sleep(Math.min(50, stop - now()));
@@ -150,7 +173,7 @@ _ROUTINE = r"""async (o) => {
     setTop(start);
     if (observer) observer.disconnect();
   }
-  return {stopped, scrolls};
+  return {stopped, scrolls, busy, pending};
 }"""
 
 
@@ -192,8 +215,15 @@ async def settle(tab, cdp, options, deadline, timeout_seconds):
             raise state.DeadlineExpired(f"settle selector {selector!r} not found")
         await asyncio.sleep(min(0.1, remaining))
     state.waiting(None)
+    notices = []
     if result["stopped"] == "time":
-        return [time_notice(timeout_seconds)]
-    if result["stopped"] == "max_scrolls":
-        return [scrolls_notice(options["max_scrolls"])]
-    return []
+        notices.append(time_notice(timeout_seconds))
+    elif result["stopped"] == "max_scrolls":
+        notices.append(scrolls_notice(options["max_scrolls"]))
+    if result["busy"]:
+        notices.append(busy_notice(options["max_wait_per_scroll_seconds"],
+                                   result["busy"]))
+    if result["pending"]:
+        notices.append(images_notice(result["pending"],
+                                     options["image_wait_seconds"]))
+    return notices

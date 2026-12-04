@@ -549,3 +549,123 @@ def test_a_script_may_declare_its_own_vars(fixture_server, pctx):
     assert out["vars"]["with_var"] == 5
     assert out["vars"]["with_let"] == 6
     assert out["vars"]["lists_too"] == [1, 7]
+
+
+# -- container deadlines (review M1, L1) --------------------------------------
+
+WAIT = "await new Promise(r => setTimeout(r, {ms})); {value}"
+
+
+def _container_deadline(message, owner, seconds):
+    assert message.startswith(
+        f"the step exceeded the deadline of {owner} (timeout_seconds="
+        f"{seconds}): "), message
+    assert message.endswith(
+        f"Raise timeout_seconds on {owner} to wait longer."), message
+
+
+@pytest.mark.parametrize("on_error", ["stop", "continue"])
+def test_a_container_deadline_ends_the_container(fixture_server, pctx,
+                                                 on_error):
+    """M1: the deadline of a for_each bounds evals that do not check it
+    themselves, and its own on_error: continue does not absorb it."""
+    _text, partial = _failed(_run(pctx, [
+        {"goto": f"{fixture_server}/run_list.html"},
+        {"for_each": list(range(20)), "as": "n", "timeout_seconds": 1,
+         "on_error": on_error, "steps": [
+             {"as": "got", "eval": WAIT.format(ms=200, value="vars.n")}]}]))
+    _container_deadline(partial["error"]["message"], "steps[1]", 1)
+    assert partial["errors"] == []
+    got = partial["vars"]["got"]
+    assert 3 <= len(got) <= 6, got
+
+
+def test_an_if_deadline_bounds_its_branch(fixture_server, pctx):
+    _text, partial = _failed(_run(pctx, [
+        {"goto": f"{fixture_server}/run_list.html"},
+        {"if": "true", "timeout_seconds": 1, "then": [
+            {"eval": WAIT.format(ms=400, value="1")} for _ in range(6)]}]))
+    _container_deadline(partial["error"]["message"], "steps[1]", 1)
+    assert partial["error"]["step"].startswith("steps[1].then[")
+
+
+def test_outside_its_container_the_deadline_is_an_ordinary_failure(
+        fixture_server, pctx):
+    """An outer continue loop records it; the container's own retries run
+    it again."""
+    flaky = ("const n = Number(sessionStorage.getItem('slow') || 0) + 1;"
+             "sessionStorage.setItem('slow', String(n));"
+             "if (n === 1) await new Promise(r => setTimeout(r, 1500)); n")
+    out, notes = _ok(_run(pctx, [
+        {"goto": f"{fixture_server}/run_list.html"},
+        {"for_each": [1, 2], "as": "n", "on_error": "continue", "steps": [
+            {"if": "true", "timeout_seconds": 1, "then": [
+                {"eval": WAIT.format(ms=1500, value="1")}]},
+            {"as": "after", "eval": "1"}]},
+        {"if": "true", "timeout_seconds": 1, "retries": 1,
+         "retry_delay_seconds": 0, "then": [{"as": "second", "eval": flaky}]},
+    ]))
+    assert notes[-1] == "2 of 2 iterations failed; see errors."
+    assert [e["step"] for e in out["errors"]] == ["steps[1].steps[0].then[0]"] * 2
+    for e in out["errors"]:
+        _container_deadline(e["message"], "steps[1].steps[0]", 1)
+    assert out["vars"] == {"after": [None, None], "second": 2}
+
+
+def test_an_eval_step_gets_exactly_its_timeout(fixture_server, pctx):
+    """L1: no extra second."""
+    _text, partial = _failed(_run(pctx, [
+        {"goto": f"{fixture_server}/run_list.html"},
+        {"eval": WAIT.format(ms=1700, value="1"), "timeout_seconds": 1}]))
+    assert partial["error"]["message"] == (
+        "the step exceeded its deadline (timeout_seconds=1): the script did "
+        "not finish. Raise the step's timeout_seconds to wait longer.")
+
+
+# -- a browser that stops during a run (D49, review M4) -----------------------
+
+LOST = re.compile(r"Chrome is no longer running \(exit code -?\d+\); the run "
+                  r"stopped\. Start a browser again with browser_open\.")
+
+
+def _kill_chrome_after(seconds):
+    import threading
+    import zendriver_tools_state as state
+    timer = threading.Timer(seconds, state.handle.kill)
+    timer.start()
+    return timer
+
+
+def test_a_lost_browser_ends_a_continue_loop(fixture_server, pctx):
+    import time
+    assert isinstance(bt.browser_open(url=f"{fixture_server}/run_list.html"),
+                      ToolSuccess)
+    _kill_chrome_after(1.0)
+    started = time.monotonic()
+    _text, partial = _failed(_run(pctx, [
+        {"for_each": list(range(100)), "as": "n", "on_error": "continue",
+         "steps": [{"as": "got", "eval": "vars.n"}, {"sleep": 0.2}]}]))
+    assert time.monotonic() - started < 5
+    assert LOST.fullmatch(partial["error"]["message"]), partial["error"]
+    assert partial["error"]["url"] is None
+    # Never counted as failing iterations.
+    assert partial["errors"] == []
+    got = partial["vars"]["got"]
+    assert got and got[:3] == [0, 1, 2]
+
+
+def test_a_lost_browser_ends_a_long_sleep_at_once(fixture_server, pctx):
+    import time
+    assert isinstance(bt.browser_open(url=f"{fixture_server}/run_list.html"),
+                      ToolSuccess)
+    _kill_chrome_after(1.0)
+    started = time.monotonic()
+    text, partial = _failed(_run(pctx, [
+        {"as": "x", "eval": "1"},
+        {"name": "long", "sleep": 20}]))
+    assert time.monotonic() - started < 5
+    assert LOST.fullmatch(partial["error"]["message"]), partial["error"]
+    assert partial["error"]["step"] == "steps[1]"
+    assert partial["vars"] == {"x": 1}
+    assert "browser_run stopped at steps[1] (long): Chrome is no longer " \
+        "running" in text

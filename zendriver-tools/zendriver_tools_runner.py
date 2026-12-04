@@ -768,22 +768,41 @@ class Variables:
 DEFAULT_STEP_TIMEOUT = 30
 DEFAULT_MAX_ITERATIONS = 100
 DEFAULT_RETRY_DELAY = 1
-# Past a step's deadline, how long a driver call that does not return is
-# waited for before the step is abandoned. The actions check the deadline
-# themselves; this only bounds a call that hangs.
-GRACE_SECONDS = 1.0
 _NAMES_VARS = re.compile(r"\bvars\b")
 _NAMES_LISTS = re.compile(r"\blists\b")
 
 
 class StepFailed(Exception):
-    """A step failed. `error` is the output's error object; `run_deadline`
-    marks the run's own deadline, which no loop or retry absorbs."""
+    """A step failed. `error` is the output's error object. `ends` says what
+    the failure ends beyond the step, which no loop or retry inside it
+    absorbs:
+    - "run": the run's deadline;
+    - "browser": Chrome is no longer running (D49);
+    - a container's step path: that container's deadline (review M1). The
+      container then fails as an ordinary step.
+    None for an ordinary failure."""
 
-    def __init__(self, error, run_deadline=False):
+    def __init__(self, error, ends=None):
         super().__init__(error["message"])
         self.error = error
-        self.run_deadline = run_deadline
+        self.ends = ends
+
+    @property
+    def ends_run(self):
+        return self.ends in ("run", "browser")
+
+
+class _BrowserLost(Exception):
+    """Chrome stopped while a step waited (sleep)."""
+
+
+def _lost_browser():
+    """Chrome's exit code when the browser the run uses has exited; None
+    while it runs or when none was started."""
+    handle = state.handle
+    if state.browser is None or handle is None:
+        return None
+    return handle.returncode if handle.poll() is not None else None
 
 
 def _n(number):
@@ -867,7 +886,7 @@ class Runner:
     # -- failures --
 
     async def _url(self):
-        if state.tab is None:
+        if state.tab is None or _lost_browser() is not None:
             return None
         try:
             return await asyncio.wait_for(
@@ -877,11 +896,25 @@ class Runner:
                 raise
             return None
 
-    async def _failed(self, step, path, message, run_deadline=False):
+    async def _failed(self, step, path, message, ends=None):
         return StepFailed({"step": path, "name": step.get("name"),
                            "iteration": self.vars.iteration(),
                            "url": await self._url(), "message": message},
-                          run_deadline)
+                          ends)
+
+    async def _browser_failed(self, step, path, code):
+        """D49: a lost browser ends the run, like its deadline."""
+        how = f" (exit code {code})"
+        return await self._failed(
+            step, path, f"Chrome is no longer running{how}; the run stopped. "
+            "Start a browser again with browser_open.", ends="browser")
+
+    def _limit_failure_kind(self, limit, path):
+        """What a deadline ends: the run, a container, or only the step."""
+        owner = limit[1]
+        if owner is None:
+            return "run"
+        return None if owner == path and limit not in self.limits else owner
 
     def _deadline_message(self, limit, path, detail):
         _at, owner, seconds = limit
@@ -897,12 +930,18 @@ class Runner:
                 f"{_n(seconds)}): {detail}. Raise timeout_seconds on {owner} "
                 "to wait longer.")
 
-    async def _check_run_deadline(self, step, path):
-        if time.monotonic() >= self.limits[0][0]:
+    async def _check_start(self, step, path):
+        """Before a step starts: Chrome still running, and every deadline in
+        force (the run's, each enclosing container's) still ahead."""
+        code = _lost_browser()
+        if code is not None:
+            raise await self._browser_failed(step, path, code)
+        limit = min(self.limits, key=lambda x: x[0])
+        if time.monotonic() >= limit[0]:
             raise await self._failed(
                 step, path, self._deadline_message(
-                    self.limits[0], path, "the step could not start"),
-                run_deadline=True)
+                    limit, path, "the step could not start"),
+                ends=self._limit_failure_kind(limit, path))
 
     # -- steps --
 
@@ -916,7 +955,7 @@ class Runner:
         delay = step.get("retry_delay_seconds", DEFAULT_RETRY_DELAY)
         attempt = 0
         while True:
-            await self._check_run_deadline(step, path)
+            await self._check_start(step, path)
             errors_before = len(self.errors)
             home = self.vars.home()
             saved = dict(home)
@@ -924,7 +963,9 @@ class Runner:
                 value = await self._attempt(step, path, action)
                 break
             except StepFailed as e:
-                if e.run_deadline:
+                # The run's end, or a deadline of a container around this
+                # step, is not this step's to retry.
+                if e.ends is not None:
                     raise
                 if attempt >= retries:
                     if retries:
@@ -941,7 +982,7 @@ class Runner:
                 home.clear()
                 home.update(saved)
                 attempt += 1
-                remaining = self.limits[0][0] - time.monotonic()
+                remaining = min(x[0] for x in self.limits) - time.monotonic()
                 await asyncio.sleep(max(0.0, min(delay, remaining)))
         if "as" in step and action != "for_each":
             self.vars.set(step["as"], value)
@@ -955,6 +996,13 @@ class Runner:
                 self.limits.append(own)
             try:
                 return await getattr(self, "_" + action)(step, path)
+            except StepFailed as e:
+                # Its own deadline ended the container; outside it, that is
+                # an ordinary failure (an outer continue or its own retries
+                # may act on it).
+                if own is not None and e.ends == path:
+                    e.ends = None
+                raise
             finally:
                 if own is not None:
                     self.limits.remove(own)
@@ -971,33 +1019,46 @@ class Runner:
         deadline = limit[0]
         state.waiting(None)
         try:
+            # Exactly the deadline (review L1): the actions that wait check
+            # it themselves, and a call that does not return is cut off.
             return await asyncio.wait_for(
-                act(deadline),
-                max(0.0, deadline - time.monotonic()) + GRACE_SECONDS)
+                act(deadline), max(0.0, deadline - time.monotonic()))
         except StepFailed:
             raise
-        except (state.DeadlineExpired, asyncio.TimeoutError) as e:
+        except (state.DeadlineExpired, asyncio.TimeoutError,
+                _BrowserLost, Exception) as e:
+            code = _lost_browser()
+            if code is not None:
+                raise await self._browser_failed(step, path, code) from None
+            if not isinstance(e, (state.DeadlineExpired,
+                                  asyncio.TimeoutError)):
+                raise await self._failed(step, path, _message(e)) from None
             detail = getattr(e, "detail", None) or (
                 state.current_call.waiting if state.current_call else None) \
                 or "the step did not finish"
             raise await self._failed(
                 step, path, self._deadline_message(limit, path, detail),
-                run_deadline=limit[1] is None) from None
-        except Exception as e:
-            raise await self._failed(step, path, _message(e)) from None
+                ends=self._limit_failure_kind(limit, path)) from None
 
     async def _act(self, step, path, action, deadline):
         sub = self.vars.substitute
         nav = step.get("navigation_start_seconds", 0.3)
         if action == "sleep":
             seconds = step["sleep"]
-            remaining = deadline - time.monotonic()
-            if seconds > remaining:
-                await asyncio.sleep(max(0.0, remaining))
-                raise state.DeadlineExpired(
-                    f"the sleep of {_n(seconds)} s did not finish")
-            await asyncio.sleep(seconds)
-            return True
+            state.waiting(f"the sleep of {_n(seconds)} s did not finish")
+            end = time.monotonic() + seconds
+            # In short slices, so a Chrome that stops ends the run at once
+            # (D49) instead of after the whole sleep.
+            while True:
+                now = time.monotonic()
+                if now >= end:
+                    return True
+                if now >= deadline:
+                    raise state.DeadlineExpired(
+                        f"the sleep of {_n(seconds)} s did not finish")
+                if _lost_browser() is not None:
+                    raise _BrowserLost()
+                await asyncio.sleep(min(0.1, end - now, deadline - now))
         if action == "goto":
             raw = step["goto"]
             url = sub(raw)
@@ -1089,7 +1150,7 @@ class Runner:
             return await self._bounded(
                 step, path, lambda _d: self._evaluate(step[key]))
         except StepFailed as e:
-            if not e.run_deadline:
+            if e.ends is None or e.ends == path:
                 e.error["message"] = f"{key}: {e.error['message']}"
             raise
 
@@ -1136,7 +1197,7 @@ class Runner:
                 try:
                     await self._steps(step["steps"], f"{path}.steps")
                 except StepFailed as e:
-                    if e.run_deadline or on_error == "stop":
+                    if e.ends is not None or on_error == "stop":
                         self.vars.end_iteration(frame)
                         raise
                     self.errors.append(e.error)
@@ -1161,7 +1222,7 @@ class Runner:
                 try:
                     await self._steps(step["repeat"], f"{path}.repeat")
                 except StepFailed as e:
-                    if e.run_deadline or on_error == "stop":
+                    if e.ends is not None or on_error == "stop":
                         self.vars.end_iteration(frame)
                         raise
                     self.errors.append(e.error)

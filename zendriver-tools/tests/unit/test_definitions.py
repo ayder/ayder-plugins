@@ -15,11 +15,13 @@ EXPECTED = {
     "browser_webmcp_list": ("r", False),
     "browser_webmcp_call": ("x", True),
     "browser_run": ("x", True),
+    "browser_tabs": ("r", False),
 }
 
 SUPPORTED_PARAMS = {
     "browser_open": {"url", "profile", "headless", "console", "webmcp",
-                     "device", "timeout_seconds"},
+                     "console_max_entries",
+                     "device", "new_tab", "timeout_seconds"},
     "browser_navigate": {"url", "timeout_seconds"},
     "browser_read": {"selector", "max_chars", "timeout_seconds", "save_to",
                      "overwrite", "preview_chars", "settle"},
@@ -33,7 +35,7 @@ SUPPORTED_PARAMS = {
                      "save_in_project", "overwrite", "preview_chars",
                      "settle"},
     "browser_console": {"clear", "capture", "timeout_seconds"},
-    "browser_close": {"timeout_seconds"},
+    "browser_close": {"tab", "timeout_seconds"},
     "browser_webmcp_list": {"max_chars", "timeout_seconds", "save_to",
                             "overwrite", "preview_chars"},
     "browser_webmcp_call": {"name", "arguments", "frame_id", "max_chars",
@@ -43,6 +45,7 @@ SUPPORTED_PARAMS = {
     "browser_run": {"script", "script_path", "max_chars", "timeout_seconds",
                     "save_to", "save_in_project", "overwrite",
                     "preview_chars"},
+    "browser_tabs": {"switch_to", "timeout_seconds"},
 }
 
 REQUIRED = {
@@ -58,6 +61,7 @@ REQUIRED = {
     "browser_webmcp_list": [],
     "browser_webmcp_call": ["name"],
     "browser_run": [],
+    "browser_tabs": [],
 }
 
 

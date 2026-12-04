@@ -2,7 +2,7 @@
 name        = "zendriver-tools"
 version     = "1.2.0"
 api_version = 1
-description = "Drive a real Chrome browser: open, navigate, read, click, type, press keys, eval, console, WebMCP, run scripts, close"
+description = "Drive a real Chrome browser: open, navigate, read, click, type, press keys, eval, console, WebMCP, run scripts, tabs, close"
 author      = "ayder"
 
 [dependencies]

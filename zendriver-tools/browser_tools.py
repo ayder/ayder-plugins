@@ -27,8 +27,9 @@ import zendriver_tools_runner as zr
 import zendriver_tools_settle as zsettle
 import zendriver_tools_state as state
 import zendriver_tools_validation as v
-from zendriver_tools_format import (RUN_HEADER, format_eval, format_read,
-                                    format_saved, untrusted_line)
+from zendriver_tools_format import (RUN_HEADER, TABS_HEADER, format_eval,
+                                    format_read, format_saved,
+                                    untrusted_line)
 
 
 def page_line(url, title):
@@ -42,7 +43,9 @@ MISSING_DRIVER = (
 
 
 def _err(exc):
-    return ToolError(str(exc), "validation")
+    # A lost browser is found during the checks but is no argument error.
+    lost = isinstance(exc, BrowserLost)
+    return ToolError(str(exc), "execution" if lost else "validation")
 
 
 # Raised by argument checks that run before any browser work.
@@ -102,14 +105,82 @@ def _deliver(fmt, url, payload, max_chars, save_path, project_ctx, tool,
     return fmt(url, payload, max_chars, note=note, spill=spill, **extra)
 
 
+class BrowserLost(v.ValidationError):
+    """The Chrome this plugin started is no longer running (D49)."""
+
+    def __init__(self, code):
+        super().__init__(lost_message(code))
+        self.code = code
+
+
+def lost_message(code):
+    return (f"Chrome is no longer running (exit code {code}); its browser "
+            "state is cleared. Call browser_open to start a browser.")
+
+
+# How long a lost connection waits for Chrome's exit to show (as the run's
+# LOST_BROWSER_WAIT): a killed Chrome drops its connection first.
+LOST_WAIT_SECONDS = 1.0
+
+
+def _forget_lost_browser(exc=None):
+    """If the Chrome we started has exited, clear its state as browser_close
+    would (a throwaway profile is deleted) and return its exit code; None
+    while it runs (D49, plan 4.0). After `exc`, a lost connection, it first
+    waits up to LOST_WAIT_SECONDS for the exit to show."""
+    code = state.browser_exit_code()
+    if code is None and exc is not None and state.browser is not None \
+            and actions.lost_connection(exc):
+        end = time.monotonic() + LOST_WAIT_SECONDS
+        while code is None and time.monotonic() < end:
+            time.sleep(0.05)
+            code = state.browser_exit_code()
+    if code is None:
+        return None
+    import asyncio
+
+    async def work(ctx):
+        b, handle = state.browser, state.handle
+        if b is None or state.browser_exit_code() is None:
+            return
+        await asyncio.get_running_loop().run_in_executor(
+            None, zb.close_worker, b, handle, state.profile_dir,
+            state.profile_kind == "throwaway", ctx.deadline)
+
+    try:
+        state.run_call(work, timeout_s=10, limit=None)
+    except Exception:
+        pass
+    return code
+
+
+def _require_browser():
+    """A running browser, or the reason there is none."""
+    code = _forget_lost_browser()
+    if code is not None:
+        raise BrowserLost(code)
+    v.require_browser(state.browser is not None)
+
+
 def _missing_driver(exc):
     return (isinstance(exc, ModuleNotFoundError)
             and (exc.name or "").split(".")[0] == "zendriver")
 
 
 def _map_error(exc):
+    if isinstance(exc, state.TabClosed):
+        return ToolError(str(exc), "execution")
+    if isinstance(exc, state.SentThenClosed):
+        # The action went through; its tab closing was its result (D50
+        # amended). A script's value was lost with the tab: null.
+        text = str(exc) + ("\nnull" if exc.kind == "script" else "")
+        return ToolSuccess(text)
     if _missing_driver(exc):
         return ToolError(MISSING_DRIVER, "execution")
+    if not isinstance(exc, BrowserLost):
+        code = _forget_lost_browser(exc)
+        if code is not None:
+            return ToolError(lost_message(code), "execution")
     if isinstance(exc, (v.ValidationError, zf.SaveRefused,
                         profiles.ProfileError)):
         return ToolError(str(exc), "validation")
@@ -129,7 +200,8 @@ def _map_error(exc):
 
 
 def browser_open(url, profile=None, headless=None, console=None, webmcp=None,
-                 device=None, timeout_seconds=30):
+                 device=None, new_tab=False, console_max_entries=None,
+                 timeout_seconds=30):
     try:
         v.check_url(url)
         v.check_profile(profile)
@@ -142,19 +214,46 @@ def browser_open(url, profile=None, headless=None, console=None, webmcp=None,
             v.check_bool(webmcp, "webmcp")
         if device is not None:
             v.check_device(device)
+        v.check_bool(new_tab, "new_tab")
+        if console_max_entries is not None:
+            v.check_console_max_entries(console_max_entries)
     except v.ValidationError as e:
         return _err(e)
+    lost = _forget_lost_browser()
+    # console_max_entries on a running browser, for the tab it already
+    # has: it applies to tabs opened later only (review L2).
+    later_only = (console_max_entries is not None and not new_tab
+                  and state.browser is not None)
+    opened = {}
     try:
         final_url, title, kind = state.run_call(
             functools.partial(zb.open_work, url=url, profile=profile,
                               headless=headless, console=console, webmcp=webmcp,
-                              device=device),
+                              device=device, new_tab=new_tab,
+                              console_max_entries=console_max_entries,
+                              opened=opened),
             timeout_s=timeout_seconds, startup=True,
             cleanup=process.cleanup_launch)
     except Exception as e:
-        return _map_error(e)
-    return ToolSuccess(
-        f"{untrusted_line(final_url)}\nt1 | {final_url} | {title} | {kind}")
+        r = _map_error(e)
+        tab = opened.get("id")
+        if tab is not None and state.current_tab_id() == tab:
+            # The new tab stays, and is current: say so, since the agent
+            # would otherwise act on a tab it does not know (review M3).
+            return ToolError(f"{r} {tab} was opened and is now the current "
+                             "tab.", r.category)
+        return r
+    note = ("" if lost is None else f"[Chrome was no longer running (exit "
+            f"code {lost}); started a new browser.]\n")
+    ts = state.current()
+    if later_only and ts is not None:
+        note += (f"[console_max_entries={console_max_entries} applies to tabs "
+                 f"opened from now on; this tab keeps its last "
+                 f"{ts.console_buffer.maxlen} entries. Open a tab with "
+                 f"new_tab=true to use it here.]\n")
+    return ToolSuccess(f"{untrusted_line(final_url)}\n{note}"
+                       f"{state.current_tab_id()} | {final_url} | {title} | "
+                       f"{kind}")
 
 
 STARTED_NOTICE = ("[No browser was running; started one with "
@@ -171,6 +270,9 @@ def browser_navigate(url=None, timeout_seconds=30):
         v.check_timeout(timeout_seconds)
     except v.ValidationError as e:
         return _err(e)
+    lost = _forget_lost_browser()
+    if lost is not None:
+        return ToolError(lost_message(lost), "execution")
     if state.browser is None:
         try:
             final_url, title, _kind = state.run_call(
@@ -206,7 +308,7 @@ def browser_read(selector=None, max_chars=20000, timeout_seconds=30,
         if selector is not None:
             v.require_str(selector, "selector")
         settle_options = zsettle.check_settle(settle)
-        v.require_browser(state.browser is not None)
+        _require_browser()
         # Read permission: the scratch directory only (U3).
         save_path = _save_path(save_to, project_ctx, overwrite=overwrite,
                                preview_chars=preview_chars)
@@ -239,7 +341,7 @@ def browser_click(selector=None, timeout_seconds=30,
         v.require_str(selector, "selector")
         v.check_timeout(timeout_seconds)
         v.check_navigation_start(navigation_start_seconds)
-        v.require_browser(state.browser is not None)
+        _require_browser()
     except v.ValidationError as e:
         return _err(e)
 
@@ -263,7 +365,7 @@ def browser_type(selector=None, value=None, timeout_seconds=30, submit=False,
         v.check_bool(submit, "submit")
         v.check_navigation_start(navigation_start_seconds)
         v.check_timeout(timeout_seconds)
-        v.require_browser(state.browser is not None)
+        _require_browser()
     except v.ValidationError as e:
         return _err(e)
 
@@ -298,7 +400,7 @@ def browser_press(key=None, selector=None, modifiers=None, commands=None,
         if selector is not None:
             v.require_str(selector, "selector")
         v.check_timeout(timeout_seconds)
-        v.require_browser(state.browser is not None)
+        _require_browser()
     except (v.ValidationError, zkeys.InvalidKey) as e:
         return _err(e)
 
@@ -321,7 +423,7 @@ def browser_eval(script=None, max_chars=20000, timeout_seconds=30,
         v.check_timeout(timeout_seconds)
         v.check_max_chars(max_chars)
         settle_options = zsettle.check_settle(settle)
-        v.require_browser(state.browser is not None)
+        _require_browser()
         save_path = _save_path(save_to, project_ctx, save_in_project,
                                overwrite, preview_chars)
     except _INVALID as e:
@@ -359,7 +461,7 @@ def browser_console(clear=True, capture=None, timeout_seconds=30):
         v.check_bool(clear, "clear")
         if capture is not None:
             v.check_bool(capture, "capture")
-        v.require_browser(state.browser is not None)
+        _require_browser()
     except v.ValidationError as e:
         return _err(e)
 
@@ -374,19 +476,29 @@ def browser_console(clear=True, capture=None, timeout_seconds=30):
                     await zb.settle_replay(ctx.deadline)
                 else:
                     await zb.disable_capture(state.tab)
-                state.console_capture = capture
-        entries = list(state.console_buffer)
+                state.acting().console_capture = capture
+        ts = state.acting()
+        entries = list(ts.console_buffer)
+        dropped = (ts.console_dropped, ts.console_buffer.maxlen)
         if clear:
-            state.console_buffer.clear()
+            ts.clear_console()
         url = await state.tab.evaluate("location.href")
-        return entries, url, state.console_capture
+        return entries, dropped, url, state.console_capture
 
     try:
-        entries, url, capture_state = state.run_call(
+        entries, (dropped, kept), url, capture_state = state.run_call(
             work, timeout_s=timeout_seconds)
     except Exception as e:
         return _map_error(e)
-    lines = [f"[{level}] {text}" for level, text in entries]
+    lines = []
+    if dropped:
+        lines.append(dropped_notice(dropped, kept))
+    page = None
+    for level, text, at in entries:
+        if at != page:     # a marker for each page, in order (spec §8.2)
+            lines.append(f"--- {at}")
+            page = at
+        lines.append(f"[{level}] {text}")
     body = ("\n" + "\n".join(lines)) if lines else ""
     if not capture_state:
         body = ("\nConsole capture is off; enable it with "
@@ -394,28 +506,87 @@ def browser_console(clear=True, capture=None, timeout_seconds=30):
     return ToolSuccess(untrusted_line(url) + body)
 
 
-def browser_close(timeout_seconds=30):
+def dropped_notice(dropped, kept):
+    """Spec §8.2 and §2.1: the limit, its value, and how to raise it."""
+    which = "entry was" if dropped == 1 else "entries were"
+    return (f"[Console: {dropped} older {which} dropped; this tab keeps "
+            f"the last {kept} (console_max_entries). Raise "
+            f"console_max_entries in browser_open; it applies to tabs opened "
+            f"after it is set.]")
+
+
+def browser_tabs(switch_to=None, timeout_seconds=30):
+    """List the open tabs, `<id> | <URL> | <title>`, the current one marked
+    with `*`; with switch_to, make that tab current and bring it to the
+    front first (spec §8.1)."""
     try:
         v.check_timeout(timeout_seconds)
+        if switch_to is not None:
+            v.require_str(switch_to, "switch_to")
+        _require_browser()
+    except v.ValidationError as e:
+        return _err(e)
+
+    async def work(ctx):
+        pages = await zb.sync_tabs()
+        if switch_to is not None:
+            ts = state.tabs.get(switch_to)
+            if ts is None:
+                raise v.ValidationError(
+                    f"no open tab has the id {switch_to!r}; the open tabs "
+                    f"are {', '.join(state.tabs)}")
+            state.make_current(ts)
+            await zb.activate(ts)
+        rows = []
+        for ts in state.tabs.values():
+            info = pages.get(ts.tab.target_id)
+            mark = "* " if ts.id == state.current_id else ""
+            rows.append(f"{mark}{ts.id} | {info.url if info else ''} | "
+                        f"{info.title if info else ''}")
+        return rows
+
+    try:
+        rows = state.run_call(work, timeout_s=timeout_seconds, pin=False)
+    except Exception as e:
+        return _map_error(e)
+    return ToolSuccess(zf.replace_surrogates("\n".join([TABS_HEADER] + rows)))
+
+
+def browser_close(tab=None, timeout_seconds=30):
+    """Stop the browser; with tab, close that tab only (spec §8.1)."""
+    try:
+        v.check_timeout(timeout_seconds)
+        if tab is not None:
+            v.require_str(tab, "tab")
+        lost = _forget_lost_browser()
+        if lost is not None:
+            return ToolSuccess(f"browser closed (Chrome was no longer "
+                               f"running; exit code {lost})")
         v.require_browser(state.browser is not None)
     except v.ValidationError as e:
         return _err(e)
-    import asyncio
 
     async def work(ctx):
-        b = state.browser
-        handle = state.handle
-        directory = state.profile_dir
-        throwaway = state.profile_kind == "throwaway"
-        await asyncio.get_running_loop().run_in_executor(
-            None, zb.close_worker, b, handle, directory, throwaway, ctx.deadline)
-        return True
+        if tab is None:
+            await zb.stop_browser(ctx.deadline)
+            return "browser closed"
+        await zb.sync_tabs()
+        ts = state.tabs.get(tab)
+        if ts is None:
+            raise v.ValidationError(
+                f"no open tab has the id {tab!r}; the open tabs are "
+                f"{', '.join(state.tabs)}")
+        now = await zb.close_tab(ts, ctx.deadline)
+        if now is None:
+            return (f"tab {tab} closed; it was the last tab, so the browser "
+                    "is closed")
+        return f"tab {tab} closed; the current tab is {now.id}"
 
     try:
-        state.run_call(work, timeout_s=timeout_seconds)
+        text = state.run_call(work, timeout_s=timeout_seconds, pin=False)
     except Exception as e:
         return _map_error(e)
-    return ToolSuccess("browser closed")
+    return ToolSuccess(text)
 
 
 WEBMCP_OFF = actions.WEBMCP_OFF
@@ -426,7 +597,7 @@ def browser_webmcp_list(max_chars=20000, timeout_seconds=30, save_to=None,
     try:
         v.check_max_chars(max_chars)
         v.check_timeout(timeout_seconds)
-        v.require_browser(state.browser is not None)
+        _require_browser()
         # Read permission: the scratch directory only (U3).
         save_path = _save_path(save_to, project_ctx, overwrite=overwrite,
                                preview_chars=preview_chars)
@@ -464,7 +635,7 @@ def browser_webmcp_call(name, arguments=None, frame_id=None, max_chars=20000,
         v.check_max_chars(max_chars)
         v.check_timeout(timeout_seconds)
         v.check_navigation_start(navigation_start_seconds)
-        v.require_browser(state.browser is not None)
+        _require_browser()
         save_path = _save_path(save_to, project_ctx, save_in_project,
                                overwrite, preview_chars)
     except _INVALID as e:
@@ -599,6 +770,9 @@ def browser_run(script=None, script_path=None, max_chars=20000,
         v.check_timeout(timeout_seconds)
         v.check_max_chars(max_chars)
         steps = zr.validate(_load_script(script, script_path))
+        lost = _forget_lost_browser()
+        if lost is not None:
+            raise BrowserLost(lost)
         if state.browser is None:
             first = steps["steps"][0]
             if "goto" not in first:
@@ -676,3 +850,25 @@ def browser_run(script=None, script_path=None, max_chars=20000,
             lines.append(f"[The partial output (vars collected so far, "
                          f"errors, error) is in {where}.]")
     return ToolError(zf.replace_surrogates("\n".join(lines)), "execution")
+
+
+def _with_tab_notice(tool):
+    """D50: when the current tab closed by itself and another became
+    current, the next tool's output starts with a notice saying so."""
+    @functools.wraps(tool)
+    def wrapper(*args, **kwargs):
+        result = tool(*args, **kwargs)
+        notice = state.tab_notice
+        if notice is None:
+            return result
+        state.tab_notice = None
+        text = f"{notice}\n{result}"
+        if isinstance(result, ToolError):
+            return ToolError(text, result.category)
+        return ToolSuccess(text)
+    return wrapper
+
+
+for _name in [n for n in list(globals()) if n.startswith("browser_")
+              and callable(globals()[n])]:
+    globals()[_name] = _with_tab_notice(globals()[_name])

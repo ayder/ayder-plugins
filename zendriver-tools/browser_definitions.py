@@ -155,7 +155,8 @@ TOOL_DEFINITIONS: Tuple[ToolDefinition, ...] = (
             "default). Returns the tab id, final URL, title and profile. Call "
             "this before any other browser tool. On a running browser it "
             "navigates the current tab, like browser_navigate; use "
-            "browser_navigate to move to another page. "
+            "browser_navigate to move to another page, or new_tab=true to "
+            "open the URL in a new tab, which becomes the current tab. "
             "Console capture records the page's console messages and uncaught "
             "exceptions. It is on automatically for local addresses (localhost "
             "and loopback IPs such as 127.0.0.1) and off for remote addresses. "
@@ -204,6 +205,23 @@ TOOL_DEFINITIONS: Tuple[ToolDefinition, ...] = (
                                           "running browser returns an error "
                                           "asking you to browser_close first.",
                            "default": "desktop"},
+                "new_tab": {"type": "boolean",
+                            "description": "Open the URL in a new tab and make "
+                                           "it the current tab, which every "
+                                           "tool then acts on (default false). "
+                                           "Tabs get ids t1, t2, … in opening "
+                                           "order, never reused. With no "
+                                           "browser running, the browser "
+                                           "starts with the URL in t1.",
+                            "default": False},
+                "console_max_entries": {
+                    "type": "integer",
+                    "description": "How many console entries each tab "
+                                   "keeps, oldest dropped first (default "
+                                   "500, any integer of 1 or more). It "
+                                   "applies to tabs opened after it is set, "
+                                   "including the new tab of this call.",
+                    "default": 500},
                 "timeout_seconds": _TIMEOUT,
             },
             ["url"],
@@ -424,8 +442,12 @@ TOOL_DEFINITIONS: Tuple[ToolDefinition, ...] = (
         name="browser_console",
         description=(
             "Read captured console messages and uncaught exceptions from the "
-            "current page, in arrival order (bounded buffer). clear=true "
-            "empties the buffer after reading."
+            "current tab, in arrival order. A line '--- <url>' names the "
+            "page that logged the entries after it, so logs across "
+            "navigations and route changes say which page they came from. "
+            "Each tab keeps the last console_max_entries entries (a "
+            "browser_open option, default 500) and says when older ones "
+            "were dropped. clear=true empties the buffer after reading."
         ),
         parameters=_params(
             {
@@ -449,12 +471,51 @@ TOOL_DEFINITIONS: Tuple[ToolDefinition, ...] = (
         safe_mode_blocked=False,
     ),
     ToolDefinition(
+        name="browser_tabs",
+        description=(
+            "List the open tabs as <id> | <URL> | <title>, the current tab "
+            "marked with *. Every tool acts on the current tab. Tabs the "
+            "page opens (target=_blank links, window.open) are listed but do "
+            "not become current by themselves; pass switch_to to make a tab "
+            "current. When the current tab closes by itself, the tab that "
+            "opened it becomes current if it is still open, otherwise the "
+            "open tab with the lowest id. The current tab is kept in front, "
+            "so a visible window shows the tab the tools act on. URLs and "
+            "titles are untrusted page data."
+        ),
+        parameters=_params(
+            {
+                "switch_to": {"type": "string",
+                              "description": "A tab id from this list, such "
+                                             "as t2: make that tab current "
+                                             "before listing."},
+                "timeout_seconds": _TIMEOUT,
+            },
+            [],
+        ),
+        func_ref="browser_tools:browser_tabs",
+        tags=("browser",),
+        permission="r",
+        safe_mode_blocked=False,
+    ),
+    ToolDefinition(
         name="browser_close",
         description=(
             "Stop the browser. Deletes a throwaway profile; a persistent "
-            "profile is kept for later reuse."
+            "profile is kept for later reuse. With tab, close only that tab: "
+            "if it was the current tab, the open tab with the lowest id "
+            "becomes current; closing the last tab stops the browser."
         ),
-        parameters=_params({"timeout_seconds": _TIMEOUT}, []),
+        parameters=_params(
+            {
+                "tab": {"type": "string",
+                        "description": "A tab id from browser_tabs, such as "
+                                       "t2: close that tab only. Omit to "
+                                       "stop the browser."},
+                "timeout_seconds": _TIMEOUT,
+            },
+            [],
+        ),
         func_ref="browser_tools:browser_close",
         tags=("browser",),
         permission="w",

@@ -31,21 +31,31 @@ class ConfigMismatch(Exception):
     pass
 
 
-async def _on_console(event):
+# Event handlers take (event, connection), so zendriver passes the tab the
+# event came from, and each finds that tab's state (plan 4.1). Their names
+# are what settle_replay and settle_webmcp look for.
+
+async def _on_console(event, connection):
+    ts = state.tab_state(connection)
+    if ts is None:
+        return
     parts = []
     for arg in event.args or []:
         val = getattr(arg, "value", None)
         parts.append(str(val if val is not None else getattr(arg, "description", "")))
-    state.console_buffer.append((str(event.type_), " ".join(parts)))
+    ts.log(str(event.type_), " ".join(parts))
 
 
-async def _on_exception(event):
+async def _on_exception(event, connection):
+    ts = state.tab_state(connection)
+    if ts is None:
+        return
     d = event.exception_details
     text = d.text or "uncaught exception"
     exc = getattr(d, "exception", None)
     if exc is not None and getattr(exc, "description", None):
         text = f"{text}: {exc.description}"
-    state.console_buffer.append(("exception", text))
+    ts.log("exception", text)
 
 
 async def enable_capture(tab, *, discard):
@@ -68,7 +78,25 @@ async def disable_capture(tab):
     tab.remove_handlers(cdp.runtime.ConsoleAPICalled, _on_console)
     tab.remove_handlers(cdp.runtime.ExceptionThrown, _on_exception)
     await tab.send(cdp.runtime.disable())
-    state.console_buffer.clear()
+    ts = state.tab_state(tab)
+    if ts is not None:
+        ts.clear_console()
+
+
+async def _on_page_url(ev, connection):
+    """Keep the tab's main-frame URL (spec §8.2): a new document, or a
+    same-document route change (pushState, a fragment), so a single-page
+    app's routes count as pages. An iframe's navigation leaves it, so its
+    logs carry the main page's URL."""
+    from zendriver import cdp
+    ts = state.tab_state(connection)
+    if ts is None:
+        return
+    if isinstance(ev, cdp.page.FrameNavigated):
+        if ev.frame.parent_id is None:
+            ts.url = ev.frame.url + (ev.frame.url_fragment or "")
+    elif str(ev.frame_id) == str(ts.tab.target_id):
+        ts.url = ev.url
 
 
 async def settle_replay(deadline):
@@ -91,7 +119,7 @@ async def settle_replay(deadline):
             return
 
 
-async def setup_tab(tab, capture):
+async def setup_tab(tab, capture, discard=True):
     """Lifecycle events always; capture only when requested. Both armed BEFORE
     the first navigation. Page/lifecycle are independent of capture (D-5).
 
@@ -100,11 +128,20 @@ async def setup_tab(tab, capture):
     fires no focus or focusin event and a list that opens on focus stays
     closed. It holds across navigations (step 1.1 probe)."""
     from zendriver import cdp
+    tab.add_handler(cdp.page.FrameNavigated, _on_page_url)
+    tab.add_handler(cdp.page.NavigatedWithinDocument, _on_page_url)
     await tab.send(cdp.page.enable())
+    # The page's URL as it stands (phase 4 review M2): a tab the page
+    # opened may have navigated before Page.enable, so its frameNavigated
+    # has gone by. Read before capture replays the page's entries.
+    ts = state.tab_state(tab)
+    if ts is not None:
+        frame = (await tab.send(cdp.page.get_frame_tree())).frame
+        ts.url = frame.url + (frame.url_fragment or "")
     await tab.send(cdp.page.set_lifecycle_events_enabled(True))
     await tab.send(cdp.emulation.set_focus_emulation_enabled(True))
     if capture:
-        await enable_capture(tab, discard=True)
+        await enable_capture(tab, discard=discard)
 
 
 async def navigate_and_wait(tab, url, deadline):
@@ -259,14 +296,20 @@ async def wait_after_action(tab, deadline, action,
             tab.remove_handlers(k, on_event)
 
 
-async def _on_tools_added(ev):
+async def _on_tools_added(ev, connection):
+    ts = state.tab_state(connection)
+    if ts is None:
+        return
     for t in ev.tools:
-        state.webmcp_tools[(str(t["frameId"]), t["name"])] = t
+        ts.webmcp_tools[(str(t["frameId"]), t["name"])] = t
 
 
-async def _on_tools_removed(ev):
+async def _on_tools_removed(ev, connection):
+    ts = state.tab_state(connection)
+    if ts is None:
+        return
     for t in ev.tools:
-        state.webmcp_tools.pop((str(t.frame_id), t.name), None)
+        ts.webmcp_tools.pop((str(t.frame_id), t.name), None)
 
 
 async def _on_tool_responded(ev):
@@ -277,20 +320,25 @@ async def _on_tool_responded(ev):
         state.webmcp_response_event.set()
 
 
-def _clear_webmcp_frame(fid):
-    for key in [k for k in state.webmcp_tools if k[0] == fid]:
-        del state.webmcp_tools[key]
+def _clear_webmcp_frame(tools, fid):
+    for key in [k for k in tools if k[0] == fid]:
+        del tools[key]
 
 
-async def _on_frame_navigated(ev):
+async def _on_frame_navigated(ev, connection):
+    ts = state.tab_state(connection)
+    if ts is None:
+        return
     if ev.frame.parent_id is None:
-        state.webmcp_tools.clear()   # main frame navigated: a new document
+        ts.webmcp_tools.clear()   # main frame navigated: a new document
     else:
-        _clear_webmcp_frame(str(ev.frame.id_))
+        _clear_webmcp_frame(ts.webmcp_tools, str(ev.frame.id_))
 
 
-async def _on_frame_detached(ev):
-    _clear_webmcp_frame(str(ev.frame_id))
+async def _on_frame_detached(ev, connection):
+    ts = state.tab_state(connection)
+    if ts is not None:
+        _clear_webmcp_frame(ts.webmcp_tools, str(ev.frame_id))
 
 
 async def setup_webmcp(tab):
@@ -513,11 +561,24 @@ async def _start_watching(b, exe):
 
 
 async def open_work(ctx, url, profile, headless, console=None, webmcp=None,
-                    device=None):
+                    device=None, new_tab=False, console_max_entries=None,
+                    opened=None):
     """browser_open: start the browser with these options if none is
-    running, then navigate the current tab; on a running browser, exactly
-    navigate_work."""
+    running (its first tab is t1, new_tab or not), then navigate the
+    current tab. On a running browser, exactly navigate_work, or with
+    new_tab, open a tab and make it current (spec §8.1).
+    console_max_entries applies to the tabs opened from here on (§8.2)."""
     if state.browser is not None:
+        # Every option is checked before any is stored (review L1).
+        _check_options(profile, headless, webmcp, device)
+    if console_max_entries is not None:
+        state.console_max_entries = console_max_entries
+    if state.browser is not None:
+        if new_tab:
+            return await new_tab_work(ctx, url, profile=profile,
+                                      headless=headless, console=console,
+                                      webmcp=webmcp, device=device,
+                                      opened=opened)
         return await navigate_work(ctx, url, profile=profile,
                                    headless=headless, console=console,
                                    webmcp=webmcp, device=device)
@@ -525,11 +586,8 @@ async def open_work(ctx, url, profile, headless, console=None, webmcp=None,
     return await _navigate_current(ctx, url)
 
 
-async def navigate_work(ctx, url, profile=None, headless=None, console=None,
-                        webmcp=None, device=None):
-    """Navigate the running browser's current tab (browser_navigate, and
-    browser_open on a running browser): check that the start-up options
-    given match, reclassify console capture, then navigate and wait."""
+def _check_options(profile, headless, webmcp, device):
+    """Start-up options given on a running browser must match it."""
     kind = state.profile_kind
     if profile is not None and kind != f"persistent:{profile}":
         raise ConfigMismatch(
@@ -543,22 +601,243 @@ async def navigate_work(ctx, url, profile=None, headless=None, console=None,
     if device is not None and device != state.device_setting:
         raise ConfigMismatch(
             "a different device setting is in use; call browser_close first")
-    # Capture is runtime-mutable, never a ConfigMismatch (D25/D26). An
-    # explicit value sticks; auto reclassifies the requested URL; an
-    # omitted value in explicit mode keeps the current setting.
+
+
+def _capture_for(url, console):
+    """The capture setting a page at url gets. Capture is runtime-mutable,
+    never a ConfigMismatch (D25/D26): an explicit value sticks; auto
+    reclassifies the requested URL; an omitted value in explicit mode keeps
+    the current setting."""
     if console is not None:
-        new_capture = console
         state.console_auto = False
-    elif state.console_auto:
-        new_capture = zconsole.default_capture_for(url)
-    else:
-        new_capture = state.console_capture
+        return console
+    if state.console_auto:
+        return zconsole.default_capture_for(url)
+    return state.console_capture
+
+
+async def navigate_work(ctx, url, profile=None, headless=None, console=None,
+                        webmcp=None, device=None):
+    """Navigate the running browser's current tab (browser_navigate, and
+    browser_open on a running browser): check that the start-up options
+    given match, reclassify console capture, then navigate and wait."""
+    _check_options(profile, headless, webmcp, device)
+    new_capture = _capture_for(url, console)
     if new_capture != state.console_capture:
         if new_capture:
             await enable_capture(state.tab, discard=True)
         else:
             await disable_capture(state.tab)
-    state.console_capture = new_capture
+    state.acting().console_capture = new_capture
+    return await _navigate_current(ctx, url)
+
+
+async def activate(ts):
+    """Bring a tab to the front, so a visible window shows the tab the
+    tools act on (spec §8.1, U4). Not for rendering: focus emulation keeps
+    every tab the plugin set up rendering (phase 4 review T1)."""
+    from zendriver import cdp
+    await state.browser.connection.send(
+        cdp.target.activate_target(ts.tab.target_id))
+
+
+async def sync_tabs():
+    """Check the tabs against Chrome's targets, so a tab that just opened or
+    closed is listed correctly (spec §8.1: listing is up to date). Returns
+    the page targets' info by target id."""
+    from zendriver import cdp
+    infos = await state.browser.connection.send(cdp.target.get_targets())
+    pages = {i.target_id: i for i in infos if i.type_ == "page"}
+    for ts in list(state.tabs.values()):
+        if ts.tab.target_id not in pages:
+            now = state.remove_tab(ts, by_itself=True)
+            if now is not None:
+                # The current tab closed by itself; this listing call shows
+                # it, and acts on the new current tab (D50).
+                state.tab_notice = _changed_notice(ts.id, now.id)
+                state.make_current(now)
+                await activate(now)
+    for info in pages.values():
+        await adopt(info)
+    return pages
+
+
+def _changed_notice(closed, now):
+    return f"[The current tab {closed} closed; the current tab is now {now}.]"
+
+
+# Tabs this plugin is creating (new_tab_work): their Target.targetCreated
+# is theirs to register, not the page-opened-tab handler's.
+_creating = 0
+_adopting = {}          # target id -> the task registering that tab
+
+
+def _known(target_id):
+    return any(ts.tab.target_id == target_id for ts in state.tabs.values())
+
+
+async def _on_target_created(event):
+    """A tab appeared that this plugin did not create: one the page opened
+    (target=_blank, window.open), or one the user opened in a visible
+    window (spec §8.1, U4)."""
+    info = event.target_info
+    if info.type_ != "page" or (_creating and not info.opener_id):
+        return
+    try:
+        await adopt(info)
+    except Exception:
+        pass   # the browser may be stopping; browser_tabs reconciles
+
+
+async def adopt(info):
+    """Register a page target that has no tab yet, once, however many
+    callers ask (the handler and browser_tabs's reconcile)."""
+    if state.browser is None or _known(info.target_id):
+        return
+    task = _adopting.get(info.target_id)
+    if task is None:
+        task = asyncio.ensure_future(_adopt(info))
+        _adopting[info.target_id] = task
+        task.add_done_callback(
+            lambda _t, tid=info.target_id: _adopting.pop(tid, None))
+    await asyncio.shield(task)
+
+
+async def _adopt(info):
+    """Register the tab under the next id and set it up as soon as it
+    appears. Its capture follows the opener's setting (U7), since its URL
+    may still be empty; entries it logged before this are replayed, not
+    discarded. WebMCP's enable replays its tools, and mobile emulation
+    applies from its next navigation. Chrome brings a new tab to the
+    front, so after a tab the page opened (one with an opener) the
+    current tab is brought back (U4). A tab opened from outside, such as
+    one the user opens in a visible window, is left in front (D51)."""
+    tab = await state.browser._get_tab(info.target_id)
+    if _known(info.target_id):
+        return
+    opener = next((ts for ts in state.tabs.values()
+                   if ts.tab.target_id == info.opener_id), None)
+    source = opener or state.current()
+    capture = source.console_capture if source is not None else False
+    ts = state.add_tab(tab, capture)
+    ts.opener = info.opener_id
+    await setup_tab(tab, capture, discard=False)
+    await setup_device(tab, state.device_setting)
+    if state.webmcp_setting:
+        await setup_webmcp(tab)
+    current = state.current()
+    if info.opener_id and current is not None and current is not ts:
+        await activate(current)
+
+
+_stopping = False        # stop_browser is running: its tabs' ends are its own
+
+
+async def stop_browser(deadline):
+    """Stop the browser as browser_close does: one executor worker owns the
+    shutdown (close_worker); a throwaway profile is deleted."""
+    global _stopping
+    _stopping = True
+    try:
+        await asyncio.get_running_loop().run_in_executor(
+            None, close_worker, state.browser, state.handle,
+            state.profile_dir, state.profile_kind == "throwaway", deadline)
+    finally:
+        _stopping = False
+
+
+# A tab that closed by itself is removed within this long when it was the
+# last one, as browser_close would remove it.
+SELF_CLOSE_SECONDS = 30
+
+
+async def _on_target_destroyed(event):
+    """A tab closed by itself (a popup's window.close(), the user closing a
+    tab in a visible window): removed as browser_close(tab) would remove
+    it, including the choice of a new current tab and stopping the browser
+    after the last one (spec §8.1, U4). The plugin's own closes have
+    removed their tab already."""
+    if _stopping or state.browser is None:
+        return
+    ts = next((t for t in state.tabs.values()
+               if t.tab.target_id == event.target_id), None)
+    if ts is None:
+        return
+    # A call acting on this tab fails, naming both tabs, instead of going
+    # on in another tab (D50).
+    call = state.current_call
+    if call is None or call.ts is not ts:
+        call = None
+    try:
+        if list(state.tabs) == [ts.id]:
+            stop = asyncio.ensure_future(
+                stop_browser(time.monotonic() + SELF_CLOSE_SECONDS))
+            if call is not None:
+                call.stopping = stop
+                call.tab_gone(None)
+            await stop
+            return
+        now = state.remove_tab(ts, by_itself=True)
+        if call is not None:
+            call.tab_gone(state.current_id)
+        elif now is not None:
+            # Between calls: the next tool's output says so (D50).
+            state.tab_notice = _changed_notice(ts.id, now.id)
+        if now is not None:
+            await activate(now)
+    except Exception:
+        pass   # the browser may be stopping; browser_tabs reconciles
+
+
+async def close_tab(ts, deadline):
+    """Close one tab (spec §8.1). If it is the last tab, the browser is
+    closed. Otherwise the tab's target is closed; if it was current, the
+    remaining tab with the lowest id becomes current and is brought to the
+    front. Returns the new current TabState, or None when the browser
+    closed."""
+    from zendriver import cdp
+    if list(state.tabs) == [ts.id]:
+        await stop_browser(deadline)
+        return None
+    await state.browser.connection.send(
+        cdp.target.close_target(ts.tab.target_id))
+    now = state.remove_tab(ts)
+    if now is not None:
+        state.make_current(now)
+        await activate(now)
+    return state.current()
+
+
+async def new_tab_work(ctx, url, profile=None, headless=None, console=None,
+                       webmcp=None, device=None, opened=None):
+    """browser_open(new_tab=true) on a running browser: create a tab on
+    about:blank, set it up as t1 was set up (capture, focus, device,
+    WebMCP) before its first navigation, make it current and the foreground
+    tab, then navigate it. Not browser.get(new_tab=True), whose fixed 10 s
+    wait ignores the deadline (M12)."""
+    from zendriver import cdp
+    _check_options(profile, headless, webmcp, device)
+    capture = _capture_for(url, console)
+    global _creating
+    b = state.browser
+    state.waiting("the new tab did not open")
+    _creating += 1
+    try:
+        target_id = await b.connection.send(
+            cdp.target.create_target("about:blank"))
+        tab = await b._get_tab(target_id)
+        ts = state.add_tab(tab, capture)
+    finally:
+        _creating -= 1
+    await setup_tab(tab, capture)
+    await setup_device(tab, state.device_setting)
+    if state.webmcp_setting:
+        await setup_webmcp(tab)
+    state.make_current(ts)
+    if opened is not None:
+        # Named in the error if the page does not load (review M3).
+        opened["id"] = ts.id
+    await activate(ts)
     return await _navigate_current(ctx, url)
 
 
@@ -604,12 +883,11 @@ async def _launch(ctx, url, profile, headless, console, webmcp, device):
     state.profile_kind = kind
     state.headless_setting = h
     if console is not None:
-        state.console_capture = console
+        capture = console
         state.console_auto = False
     else:
-        state.console_capture = zconsole.default_capture_for(url)
+        capture = zconsole.default_capture_for(url)
         state.console_auto = True
-    state.console_buffer.clear()
     tab = None
     state.waiting("no tab appeared")
     while tab is None:
@@ -618,8 +896,14 @@ async def _launch(ctx, url, profile, headless, console, webmcp, device):
             if time.monotonic() >= ctx.deadline:
                 raise state.DeadlineExpired("no tab appeared")
             await asyncio.sleep(0.05)
-    state.tab = tab
-    await setup_tab(tab, state.console_capture)
+    ts = state.add_tab(tab, capture)
+    state.make_current(ts)
+    # Tabs the page opens are registered as they appear (spec §8.1).
+    from zendriver import cdp
+    b.connection.add_handler(cdp.target.TargetCreated, _on_target_created)
+    b.connection.add_handler(cdp.target.TargetDestroyed,
+                             _on_target_destroyed)
+    await setup_tab(tab, capture)
     await setup_device(tab, state.device_setting)
     if state.webmcp_setting:
         await setup_webmcp(tab)

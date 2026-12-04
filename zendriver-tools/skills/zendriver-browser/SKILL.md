@@ -15,6 +15,17 @@ Use `fetch_web` for static pages and documentation. Use the browser when a page 
 4. `browser_click(selector)` clicks the first visible match. `browser_type(selector, value)` replaces the value of the first visible text field that matches and reports how many characters it typed, never the value itself. `browser_press(key)` presses one real key (see Keys).
 5. `browser_close()` when the task is done.
 
+## Tabs
+
+- Every tool acts on the current tab. `browser_open` names it in its result: `t1 | <URL> | <title>`. Ids are `t1`, `t2`, … in opening order and are never reused.
+- `browser_open(url, new_tab=true)` opens the URL in a new tab and makes it current. The browser's other options stay as they are. If the page does not load, the error ends with `t3 was opened and is now the current tab.`: the tab stays, and may be usable.
+- A page can open tabs itself: a `target="_blank"` link, `window.open`, a popup. Such a tab gets the next id, but the current tab stays current. Its console capture follows the tab that opened it.
+- `browser_tabs()` lists the open tabs as `<id> | <URL> | <title>`, the current one marked `*`. Call it after a click that may have opened a tab. `browser_tabs(switch_to="t2")` makes `t2` current.
+- `browser_close(tab="t2")` closes one tab. If it was current, the open tab with the lowest id becomes current. Closing the last tab stops the browser, as `browser_close()` does. When the current tab closes by itself (a popup that calls `window.close()`, as a sign-in popup does), the tab that opened it becomes current if it is still open, as Chrome shows it; otherwise the open tab with the lowest id. Closing the last tab, by itself or not, stops the browser.
+- A call acts only on the tab that was current when it started. If that tab closes during the call, the call fails with `tab t2 closed during the call; the current tab is now t1`, and nothing is done in another tab; a `browser_run` stops there and saves its partial output. If the current tab closed by itself between calls, the next result starts with `[The current tab t2 closed; the current tab is now t1.]`. Read the new tab before acting on it.
+- An action can close its own tab, as a sign-in or payment popup does on its last button. Then the call succeeds with `[The click was sent; tab t2 then closed; the current tab is now t1.]` ("key press", "form submit", "WebMCP call" or "script" for the others; for a script the notice says it closed before the script returned, and `browser_eval` returns `null`). In `browser_run` that step succeeds and the notice goes into `notices`. After a click, key press, submit or WebMCP call, the run goes on in the tab that opened the popup, which is now current; only if that tab was closed already does the run stop there, its error naming the current tab and the steps that did not run. After a script (an `eval` step, an `if` or `until`), the run always stops there, since the script may not have caused the close: put the action that closes a popup in a `click`, `press`, `type` or `webmcp_call` step.
+- The current tab is kept in front, so a visible window shows the tab the tools act on, and focus behaves as in the front tab. The tools bring it back in front after a page opens a tab; a tab opened from outside, such as one the user opens in a visible window, is listed but left in front. Every tab keeps rendering either way: a page in another tab still loads lazy content and settles.
+
 The browser is a desktop by default: a 1920x1080 window, which leaves pages a viewport of about 1920x993. To see a site's phone version, start it with `browser_open(url, device="mobile")`: an Android phone with a 412x915 viewport, touch and a mobile user agent. Switching between desktop and mobile needs `browser_close()` first.
 
 ## Waiting and limits
@@ -176,7 +187,9 @@ Run it with `browser_run(script_path="scripts/prices.json", timeout_seconds=300,
 ## Console (debugging)
 
 - Capture is on automatically for local addresses (`localhost`, `127.0.0.1`) and off for remote ones; `browser_navigate` and `browser_open` switch it as the address changes.
-- `browser_console()` returns console messages and uncaught exceptions, then empties the buffer; `clear=false` keeps them.
+- `browser_console()` returns the current tab's console messages and uncaught exceptions, then empties the buffer; `clear=false` keeps them.
+- A line `--- <url>` names the page that logged the entries below it. A new line starts with each navigation and with each route change of a single-page app (`history.pushState`). An iframe's messages appear under the main page's URL.
+- Each tab keeps its last 500 entries. If older ones were dropped, the output says how many. To keep more, pass `browser_open(..., console_max_entries=2000)`. It applies to tabs opened after that call, including its own `new_tab`.
 - `browser_console(capture=true)` turns capture on without reloading, and also returns what the current page has logged so far. Pages already left are not recovered: to debug a multi-page flow on a remote site, start it with `browser_open(url, console=true)`.
 
 ## Local and remote

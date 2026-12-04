@@ -218,10 +218,11 @@ def _shift_columns(text, shift):
         lambda m: f"<anonymous>:1:{max(1, int(m.group(1)) - shift)}", text)
 
 
-async def evaluate(tab, cdp, script, bindings=None):
+async def evaluate(tab, cdp, script, bindings=None, on_send=None):
     """Evaluate the agent's script once. Returns (json_text, notice), where
     notice is None or NO_VALUE. Raises EvalFailed. `bindings` maps names
-    (vars, lists) to JSON values the script can read."""
+    (vars, lists) to JSON values the script can read. `on_send` is called
+    right before the script is sent to run."""
     # The script starts on each wrapper's first line, so its line numbers
     # are the agent's; no script name is added (D45: a name in page stack
     # traces is an automation marker).
@@ -269,6 +270,8 @@ async def evaluate(tab, cdp, script, bindings=None):
         prefix = declared
         suffix += "}"
     source = prefix + script + suffix
+    if on_send is not None:
+        on_send()
     ro, exc = await tab.send(cdp.runtime.evaluate(
         expression=source, repl_mode=True, await_promise=True,
         user_gesture=True, allow_unsafe_eval_blocked_by_csp=True))

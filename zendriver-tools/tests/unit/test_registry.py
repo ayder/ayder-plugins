@@ -37,7 +37,7 @@ def test_registry_smoke(tmp_path, staged_project):
     assert out["names"] == ["browser_click", "browser_close", "browser_console",
                             "browser_eval", "browser_navigate",
                             "browser_open", "browser_press", "browser_read",
-                            "browser_run", "browser_type",
+                            "browser_run", "browser_tabs", "browser_type",
                             "browser_webmcp_call",
                             "browser_webmcp_list"]
     assert out["flags"] == {
@@ -53,6 +53,7 @@ def test_registry_smoke(tmp_path, staged_project):
         "browser_webmcp_list": ["r", False],
         "browser_webmcp_call": ["x", True],
         "browser_run": ["x", True],
+        "browser_tabs": ["r", False],
     }
     assert out["budget"]["browser_read"] == 0
     assert out["budget"]["browser_eval"] == 0

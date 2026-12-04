@@ -116,6 +116,9 @@ async def click(deadline, selector, navigation_start_seconds=0.3):
                 raise state.DeadlineExpired(
                     f"selector {selector!r} not visible")
             if await state.tab.evaluate(expr):
+                # The element was clicked (D50 amended): a tab that closes
+                # from here on closed because of the click.
+                state.action_sent("click")
                 state.waiting(None)
                 return
             await asyncio.sleep(0.1)
@@ -212,6 +215,7 @@ async def type_text(deadline, selector, value, submit=False,
     enter = zkeys.resolve_key("Enter")
 
     async def press_enter():
+        state.action_sent("form submit")
         await zkeys.dispatch(state.tab, cdp, enter)
 
     await zb.wait_after_action(state.tab, deadline, press_enter,
@@ -251,6 +255,7 @@ async def press(deadline, key, mask=0, commands=None, selector=None,
             await asyncio.sleep(0.1)
 
     async def act():
+        state.action_sent("key press")
         await zkeys.dispatch(state.tab, cdp, key, mask, commands)
 
     await zb.wait_after_action(state.tab, deadline, act,
@@ -293,6 +298,13 @@ def connection_error(exc):
                                   "ConnectionClosedOK")
 
 
+def lost_connection(exc):
+    """connection_error, also for an ActionError made from one."""
+    if isinstance(exc, ActionError):
+        return exc.connection
+    return connection_error(exc)
+
+
 async def evaluate(script, bindings=None):
     """Run the agent's script once (spec §7). Returns (json_text, notice).
     A failure raises ActionError("eval failed: …"). `bindings` (vars,
@@ -301,8 +313,9 @@ async def evaluate(script, bindings=None):
     from zendriver.core.connection import ProtocolException
     state.waiting("the script did not finish")
     try:
-        json_text, notice = await zeval.evaluate(state.tab, cdp, script,
-                                                 bindings)
+        json_text, notice = await zeval.evaluate(
+            state.tab, cdp, script, bindings,
+            on_send=lambda: state.action_sent("script"))
     except zeval.EvalFailed as e:
         raise ActionError(f"eval failed: {e}") from None
     except ProtocolException as e:
@@ -421,6 +434,9 @@ async def webmcp_call(deadline, name, arguments, frame_id=None,
     zwebmcp.register_parser()
 
     async def call():
+        # The call goes out now (D50 amended, final re-check N4): a tab
+        # that closes from here on closed because of it.
+        state.action_sent("WebMCP call")
         try:
             resp = await state.tab.send(
                 zwebmcp.invoke_tool(fid, name, arguments))

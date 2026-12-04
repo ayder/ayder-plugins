@@ -629,8 +629,7 @@ def test_an_eval_step_gets_exactly_its_timeout(fixture_server, pctx):
 # -- a browser that stops during a run (D49, review M4) -----------------------
 
 LOST = re.compile(r"Chrome is no longer running \(exit code -?\d+\); the run "
-                  r"stopped\. Call browser_close, then browser_open to start a "
-                  r"browser again\.")
+                  r"stopped\. Call browser_open to start a browser again\.")
 
 
 def _kill_chrome_after(seconds):

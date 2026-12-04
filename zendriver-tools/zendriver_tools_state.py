@@ -13,6 +13,7 @@ released by the cleanup worker's outcome, never by the unwinding call.
 import asyncio
 import atexit
 import concurrent.futures
+import sys
 import threading
 import time
 from collections import deque
@@ -22,13 +23,9 @@ handle = None           # recorded Popen handle of the Chrome child we launched
 profile_dir = None      # active profile directory (Path)
 profile_kind = None     # "throwaway" | "persistent:<name>"
 headless_setting = None
-tab = None              # the single current tab (MVP)
-console_buffer = deque(maxlen=500)
 console_auto = True     # capture follows the URL host until an explicit value
-console_capture = False  # effective capture setting for the current tab
 webmcp_setting = None   # the webmcp value the browser was started with (D28)
 device_setting = None   # "desktop" or "mobile", fixed at browser start
-webmcp_tools = {}       # live per-frame registry: (frameId, name) -> Tool
 webmcp_responses = {}   # toolResponded buffered by invocationId (race, P-4)
 webmcp_response_event = None  # asyncio.Event signaled by the response handler
 
@@ -52,7 +49,204 @@ class DeadlineExpired(Exception):
         self.limit = None
 
 
+class TabClosed(Exception):
+    """The tab a call acts on closed during the call (D50). `now` is the
+    current tab's id afterwards, None when it was the last tab and the
+    browser stopped."""
+
+    def __init__(self, closed, now):
+        self.closed = closed
+        self.now = now
+        if now is None:
+            text = (f"tab {closed} closed during the call; it was the last "
+                    "tab, so the browser stopped. Call browser_open to start "
+                    "a browser.")
+        else:
+            text = (f"tab {closed} closed during the call; the current tab "
+                    f"is now {now}")
+        super().__init__(text)
+
+
+def sent_text(kind, closed, now):
+    """D50 amended (phase 4 re-check N1, final re-check N3): the call's
+    action was sent, then its tab closed, as a sign-in or payment popup
+    closes on its button. A script's result was lost with the tab."""
+    then = f"tab {closed} then closed"
+    if kind == "script":
+        then += " before it returned, so its result was lost"
+    if now is None:
+        return (f"the {kind} was sent; {then}; it was the last tab, so the "
+                "browser stopped")
+    return f"the {kind} was sent; {then}; the current tab is now {now}"
+
+
+def sent_notice(kind, closed, now):
+    text = sent_text(kind, closed, now)
+    return f"[{text[0].upper()}{text[1:]}.]"
+
+
+class SentThenClosed(Exception):
+    """The call's action was sent and then its tab closed: the call
+    succeeded (D50 amended). `kind` is "click", "key press", "form submit"
+    or "script"."""
+
+    def __init__(self, kind, closed, now):
+        self.kind = kind
+        super().__init__(sent_notice(kind, closed, now))
+
+
+def action_sent(kind):
+    """Record that the running call's action has been sent to its tab
+    (D50 amended): a tab that closes after this closed because of it. In
+    browser_run the running step is recorded with it."""
+    call = current_call
+    if call is not None and call.tab_closed is None:
+        call.sent = (kind, call.step)
+
+
 current_call = None     # the CallCtx holding the lock, if any
+
+# Set when the current tab closed by itself between calls and another tab
+# became current (D50); the next tool's output starts with it.
+tab_notice = None
+
+CONSOLE_MAX_ENTRIES = 500
+
+
+class TabState:
+    """One tab (spec §8.1, plan 4.1): the zendriver tab, its console buffer
+    and capture setting, and its live WebMCP registry, keyed
+    (frameId, name)."""
+
+    def __init__(self, tab_id, tab, capture=False,
+                 max_entries=CONSOLE_MAX_ENTRIES):
+        self.id = tab_id
+        self.tab = tab
+        self.console_buffer = deque(maxlen=max_entries)
+        self.console_dropped = 0    # entries the bound dropped, since a clear
+        self.console_capture = capture
+        self.webmcp_tools = {}
+        self.url = ""               # the main frame's URL (spec §8.2)
+        self.opener = None          # the target id of the tab that opened it
+
+    def log(self, level, text):
+        """Keep an entry with the page that logged it (spec §8.2): the
+        main-frame URL current when it arrived. Events on one connection
+        are handled in arrival order. The oldest entry goes once the
+        buffer is full, and is counted."""
+        if len(self.console_buffer) == self.console_buffer.maxlen:
+            self.console_dropped += 1
+        self.console_buffer.append((level, text, self.url))
+
+    def clear_console(self):
+        self.console_buffer.clear()
+        self.console_dropped = 0
+
+
+# The console entries each tab opened from now on keeps (browser_open's
+# console_max_entries, spec §8.2, D43); back to the default with a new
+# browser.
+console_max_entries = CONSOLE_MAX_ENTRIES
+
+tabs = {}               # tab id ("t1", …) -> TabState, in opening order
+current_id = None       # the id of the tab every tool acts on
+_next_tab = 1           # ids are never reused within a browser's lifetime
+
+# Read-only views of the acting tab's state, for code and tests that read
+# state.tab and the rest. Writes go through a TabState.
+_TAB_VIEWS = {
+    "tab": lambda ts: ts.tab,
+    "console_buffer": lambda ts: ts.console_buffer,
+    "console_capture": lambda ts: ts.console_capture,
+    "webmcp_tools": lambda ts: ts.webmcp_tools,
+}
+_NO_TAB = {"tab": None, "console_capture": False}
+
+
+def __getattr__(name):
+    view = _TAB_VIEWS.get(name)
+    if view is None:
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    ts = acting()
+    if ts is None:
+        if name == "console_buffer":
+            return deque(maxlen=CONSOLE_MAX_ENTRIES)
+        if name == "webmcp_tools":
+            return {}
+        return _NO_TAB[name]
+    return view(ts)
+
+
+def current():
+    """The current tab's TabState, or None with no browser."""
+    return tabs.get(current_id)
+
+
+def acting():
+    """The tab this call acts on (D50): the one that was current when the
+    call started, kept even if another tab becomes current meanwhile, so
+    nothing is done on a tab the agent did not choose. Outside a call, or
+    in a call that started with no tab, the current tab."""
+    call = current_call
+    if call is not None and call.ts is not None:
+        return call.ts
+    return current()
+
+
+def make_current(ts):
+    """Make ts the current tab on purpose (a new tab, switch_to, a close):
+    the running call acts on it from here on."""
+    global current_id
+    current_id = ts.id
+    if current_call is not None and current_call.pins:
+        current_call.ts = ts
+
+
+def add_tab(tab, capture=False):
+    """Register a tab under the next id; returns its TabState."""
+    global _next_tab
+    ts = TabState(f"t{_next_tab}", tab, capture, console_max_entries)
+    _next_tab += 1
+    tabs[ts.id] = ts
+    return ts
+
+
+def remove_tab(ts, by_itself=False):
+    """Forget a closed tab. If it was current, another tab becomes current
+    (spec §8.1, D50): for a tab that closed by itself, the tab that opened
+    it if that is still open, as Chrome shows it (the user, 2026-12-04);
+    otherwise, and always for browser_close(tab), the remaining tab with
+    the lowest id. Returns the new current TabState, or None when the
+    closed tab was not current or none remain."""
+    global current_id
+    tabs.pop(ts.id, None)
+    if current_id != ts.id:
+        return None
+    opener = next((t for t in tabs.values() if ts.opener is not None
+                   and t.tab.target_id == ts.opener), None) \
+        if by_itself else None
+    if opener is not None:
+        current_id = opener.id
+    else:
+        current_id = min(tabs, key=lambda i: int(i[1:])) if tabs else None
+    return tabs.get(current_id)
+
+
+def tab_state(connection):
+    """The TabState whose zendriver tab is `connection`, or None."""
+    for ts in tabs.values():
+        if ts.tab is connection:
+            return ts
+    return None
+
+
+def _forget_tabs():
+    global current_id, _next_tab, console_max_entries, tab_notice
+    tab_notice = None
+    tabs.clear()
+    current_id = None
+    _next_tab = 1
+    console_max_entries = CONSOLE_MAX_ENTRIES
 
 
 def waiting(detail):
@@ -78,32 +272,43 @@ def deadline_message(exc):
 
 
 def current_tab_id():
-    """The acting tab's id for tool output. One tab until tabs arrive (phase
-    4); new output takes the id from here, never a literal (L7)."""
-    return "t1"
+    """The acting tab's id for tool output; output takes the id from here,
+    never a literal (L7)."""
+    return current_id
+
+
+def browser_exit_code():
+    """The exit code of the Chrome we launched once it has exited; None
+    while it runs or when no browser is recorded (D49)."""
+    h = handle
+    if browser is None or h is None:
+        return None
+    return h.returncode if h.poll() is not None else None
 
 
 def clear_browser():
     """Forget the browser and everything its start recorded: the next
     browser_open starts a fresh one. Called once its process is reaped, by
     the normal close and by the clean-up of a launch that failed."""
-    global browser, handle, profile_dir, profile_kind, headless_setting, tab
-    global console_auto, console_capture, webmcp_setting, device_setting
+    global browser, handle, profile_dir, profile_kind, headless_setting
+    global console_auto, webmcp_setting, device_setting
     global webmcp_response_event
     browser = None
     handle = None
     profile_dir = None
     profile_kind = None
     headless_setting = None
-    tab = None
-    console_buffer.clear()
+    _forget_tabs()
     console_auto = True
-    console_capture = False
     webmcp_setting = None
     device_setting = None
-    webmcp_tools.clear()
     webmcp_responses.clear()
     webmcp_response_event = None
+
+
+# How long a lost connection waits for Chrome to report that the call's
+# tab closed (D50).
+TAB_CLOSE_WAIT = 1.0
 
 
 class CallCtx:
@@ -119,6 +324,46 @@ class CallCtx:
         self.throwaway = False
         # What the call is waiting for, named in its deadline message.
         self.waiting = None
+        # The tab the call acts on (D50), taken when it starts.
+        self.ts = None
+        self.pins = True
+        # The task a closed tab cancels: the call's work, or in browser_run
+        # the running step's (None between steps).
+        self.target = None
+        # (closed id, current id or None) once the call's tab closed.
+        self.tab_closed = None
+        # The browser's stop, when the call's tab was the last one.
+        self.stopping = None
+        # (kind, step) once the call's action was sent (D50 amended); step
+        # is browser_run's (step, path) running then, else None.
+        self.sent = None
+        self.step = None
+
+    async def tab_closed_after(self, exc):
+        """After the work failed with `exc`: True when the call's tab
+        closed. A command pending on a closing tab fails ("target session
+        was detached") before Chrome reports the close, so a lost
+        connection waits up to TAB_CLOSE_WAIT for the report."""
+        if self.tab_closed is not None:
+            return True
+        actions = sys.modules.get("zendriver_tools_actions")
+        if (self.ts is None or actions is None
+                or not actions.lost_connection(exc)):
+            return False
+        end = time.monotonic() + TAB_CLOSE_WAIT
+        while self.tab_closed is None and time.monotonic() < end:
+            # A Chrome that exited reports no closed tab: stop waiting as
+            # soon as its exit shows (phase 4 re-check N2).
+            if browser is None or browser_exit_code() is not None:
+                return False
+            await asyncio.sleep(0.05)
+        return self.tab_closed is not None
+
+    def tab_gone(self, now):
+        """The call's tab closed: record it and stop the work on it."""
+        self.tab_closed = (self.ts.id, now)
+        if self.target is not None and not self.target.done():
+            self.target.cancel()
 
 
 def ensure_loop():
@@ -139,19 +384,19 @@ def ensure_loop():
 
 
 def run_call(work, *, timeout_s, startup=False, cleanup=None,
-             limit="timeout_seconds"):
+             limit="timeout_seconds", pin=True):
     """run_call, with a DeadlineExpired labelled by the parameter that set
     timeout_s (`limit`; None for a fixed deadline)."""
     try:
         return _run_call(work, timeout_s=timeout_s, startup=startup,
-                         cleanup=cleanup)
+                         cleanup=cleanup, pin=pin)
     except DeadlineExpired as exc:
         if exc.limit is None:
             exc.limit = (limit, timeout_s)
         raise
 
 
-def _run_call(work, *, timeout_s, startup=False, cleanup=None):
+def _run_call(work, *, timeout_s, startup=False, cleanup=None, pin=True):
     """Run one tool's driver work on the private loop under the lock.
     The deadline is absolute from tool entry; the extra 10 s grace applies
     only to a call that actually began a launch. `cleanup(ctx, end)` reaps a
@@ -163,6 +408,9 @@ def _run_call(work, *, timeout_s, startup=False, cleanup=None):
     if time.monotonic() >= deadline:
         raise DeadlineExpired("the call could not start")
     ctx = CallCtx(deadline)
+    # A call that acts on a tab keeps it (D50); browser_tabs and
+    # browser_close manage tabs and act on none (pin=False).
+    ctx.pins = pin
     lp = ensure_loop()
     fut = asyncio.run_coroutine_threadsafe(
         _guarded(work, ctx, deadline + 10.0, startup, cleanup), lp)
@@ -195,13 +443,30 @@ async def _guarded(work, ctx, cleanup_end, startup, cleanup):
     ctx.waiting = None
     global current_call
     current_call = ctx
+    ctx.ts = current() if ctx.pins else None
     ownership_transferred = False
     try:
         remaining = ctx.deadline - time.monotonic()
         if remaining <= 0:
             raise DeadlineExpired("another browser call was still running")
         try:
-            return await asyncio.wait_for(work(ctx), remaining)
+            # The work runs as its own task, so a tab that closes under it
+            # can stop it (D50).
+            task = asyncio.ensure_future(work(ctx))
+            ctx.target = task
+            try:
+                return await asyncio.wait_for(task, remaining)
+            except asyncio.CancelledError:
+                me = asyncio.current_task()
+                if ctx.tab_closed is None or me.cancelling():
+                    raise
+                await _wait_stop(ctx)
+                raise _closed(ctx) from None
+            except Exception as exc:
+                if not await ctx.tab_closed_after(exc):
+                    raise
+                await _wait_stop(ctx)
+                raise _closed(ctx) from None
         except BaseException:
             if startup and ctx.launch_began:
                 global cleanup_pending
@@ -226,6 +491,24 @@ async def _guarded(work, ctx, cleanup_end, startup, cleanup):
             current_call = None
         if not ownership_transferred:
             _lock.release()
+
+
+def _closed(ctx):
+    """The call's tab closed: a failure, unless the call's own action had
+    been sent (D50 amended)."""
+    if ctx.sent is not None:
+        return SentThenClosed(ctx.sent[0], *ctx.tab_closed)
+    return TabClosed(*ctx.tab_closed)
+
+
+async def _wait_stop(ctx):
+    """The call's tab was the last one: wait for the browser to stop, so
+    the next call starts a fresh one."""
+    if ctx.stopping is not None:
+        try:
+            await asyncio.wait_for(asyncio.shield(ctx.stopping), 15)
+        except Exception:
+            pass
 
 
 def _finish_cleanup(exec_fut):
@@ -281,10 +564,10 @@ atexit.register(_exit_handler)
 def reset_for_test():
     """Teardown helper: drain/stop/join/close the loop, then clear state."""
     global loop, _loop_thread, _lock, browser, handle, profile_dir
-    global profile_kind, headless_setting, tab, cleanup_pending, pending_reap
-    global cleanup_worker, console_auto, console_capture, webmcp_setting
+    global profile_kind, headless_setting, cleanup_pending, pending_reap
+    global cleanup_worker, console_auto, webmcp_setting
     global device_setting
-    global webmcp_tools, webmcp_responses, webmcp_response_event
+    global webmcp_responses, webmcp_response_event
     if loop is not None and _loop_thread is not None:
         async def _drain():
             tasks = [t for t in asyncio.all_tasks()
@@ -307,13 +590,10 @@ def reset_for_test():
     profile_dir = None
     profile_kind = None
     headless_setting = None
-    tab = None
-    console_buffer.clear()
+    _forget_tabs()
     console_auto = True
-    console_capture = False
     webmcp_setting = None
     device_setting = None
-    webmcp_tools = {}
     webmcp_responses = {}
     webmcp_response_event = None
     cleanup_pending = False

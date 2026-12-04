@@ -54,6 +54,14 @@ def check_navigation_start(s):
             "navigation_start_seconds must be a number of 0 or more")
 
 
+def check_console_max_entries(n):
+    """Any integer of 1 or more; no upper limit (spec §8.2, D43)."""
+    if not isinstance(n, int) or isinstance(n, bool) or n < 1:
+        raise ValidationError(
+            "console_max_entries must be an integer of 1 or more (default "
+            "500, no upper limit)")
+
+
 def check_bool(b, name):
     if not isinstance(b, bool):
         raise ValidationError(f"{name} must be a boolean")

@@ -6,6 +6,7 @@ folder on sys.path only while the plugin loads, so a sibling imported first
 inside a tool function cannot be found at call time. zendriver itself is an
 installed package and stays lazy (imported inside zendriver_tools_browser's
 functions), so loading the definitions does not import it."""
+import datetime
 import functools
 import json
 import time
@@ -52,13 +53,24 @@ def _save_path(save_to, project_ctx, save_in_project=False):
     return zf.resolve_save_path(save_to, project_ctx, save_in_project)
 
 
-def _deliver(fmt, url, payload, max_chars, save_path):
+def _deliver(fmt, url, payload, max_chars, save_path, project_ctx, tool):
     """The tool's output for a payload: written to save_path when given,
-    otherwise fmt (format_eval or format_read) under max_chars. A write that
+    otherwise fmt (format_eval or format_read) under max_chars. A payload
+    over max_chars is first spilled whole to a new file named in the notice
+    (spec §3.2); with no project context it is cut as before. A write that
     fails after the call returns the payload under max_chars with the error,
     so the result of a call that ran is never lost."""
     if save_path is None:
-        return fmt(url, payload, max_chars)
+        if len(payload) <= max_chars or project_ctx is None:
+            return fmt(url, payload, max_chars)
+        ext = "txt" if fmt is format_read else "json"
+        try:
+            spill = zf.write_spill(project_ctx, tool, ext, payload,
+                                   datetime.datetime.now())
+        except (OSError, zf.SaveRefused) as e:
+            err = getattr(e, "strerror", None) or str(e)
+            return fmt(url, payload, max_chars, spill_error=err)
+        return fmt(url, payload, max_chars, spill=spill)
     try:
         chars, nbytes = zf.write_new(save_path, payload)
     except OSError as e:
@@ -177,7 +189,8 @@ def browser_read(selector=None, max_chars=20000, timeout_seconds=30,
         text, url = state.run_call(work, timeout_s=timeout_seconds)
     except Exception as e:
         return _map_error(e)
-    return ToolSuccess(_deliver(format_read, url, text, max_chars, save_path))
+    return ToolSuccess(_deliver(format_read, url, text, max_chars, save_path,
+                                project_ctx, "browser_read"))
 
 
 def browser_click(selector=None, timeout_seconds=30):
@@ -349,7 +362,7 @@ def browser_eval(script=None, max_chars=20000, timeout_seconds=30,
     except Exception as e:
         return _map_error(e)
     return ToolSuccess(_deliver(format_eval, url, json_text, max_chars,
-                                save_path))
+                                save_path, project_ctx, "browser_eval"))
 
 
 async def _current_url(ctx):
@@ -495,7 +508,7 @@ def browser_webmcp_list(max_chars=20000, timeout_seconds=30, save_to=None,
                            + "\nNo WebMCP tools are registered on this page.")
     return ToolSuccess(_deliver(
         format_eval, url, json.dumps(tools, ensure_ascii=False), max_chars,
-        save_path))
+        save_path, project_ctx, "browser_webmcp_list"))
 
 
 def _webmcp_error_message(ev):
@@ -608,7 +621,7 @@ def browser_webmcp_call(name, arguments=None, frame_id=None, max_chars=20000,
     if ev.status == "Completed":
         return ToolSuccess(_deliver(
             format_eval, url, json.dumps(ev.output, ensure_ascii=False),
-            max_chars, save_path))
+            max_chars, save_path, project_ctx, "browser_webmcp_call"))
     if ev.status == "Error":
         return ToolError(
             f"WebMCP tool '{name}' failed: {_webmcp_error_message(ev)}",

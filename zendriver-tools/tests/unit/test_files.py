@@ -186,3 +186,9 @@ def test_spill_refuses_a_symlinked_folder(ctx, tmp_path):
     with pytest.raises(zf.SaveRefused, match="outside"):
         zf.write_spill(ctx, "browser_eval", "json", "x", NOW)
     assert list(outside.iterdir()) == []
+
+
+def test_spill_folder_that_cannot_be_made_raises(ctx):
+    (ctx.scratch_dir / "browser").write_text("a file, not a folder")
+    with pytest.raises(OSError):
+        zf.write_spill(ctx, "browser_eval", "json", "x", NOW)

@@ -242,3 +242,94 @@ def test_relative_save_to_lands_in_scratch_through_ayder(
     assert str(saved) in out["eval"]["text"]
     assert not (staged_project / "out").exists()
     assert out["close"]["ok"], out["close"]
+
+
+# --- spill instead of truncation (spec §3.2, AC-2) ---------------------------
+
+def _spills(pctx):
+    folder = pctx.scratch_dir / "browser"
+    return sorted(folder.iterdir()) if folder.exists() else []
+
+
+def test_eval_spill_keeps_the_whole_result(fixture_server, pctx):
+    url = fixture_server + "/page.html"
+    assert isinstance(bt.browser_open(url=url), ToolSuccess)
+    script = "'x'.repeat(69998)"                 # 70,000 JSON characters
+    r = bt.browser_eval(script=script, max_chars=20000, project_ctx=pctx)
+    assert isinstance(r, ToolSuccess), r
+    [spill] = _spills(pctx)
+    assert spill.name.endswith("-browser_eval.json")
+    full = spill.read_text()
+    assert len(full) == 70000 and full == '"' + "x" * 69998 + '"'
+    from zendriver_tools_format import format_eval
+    assert str(r) == format_eval(url, full, 20000, spill=spill)
+    assert f"The full result is in {spill}." in str(r)
+
+
+def test_read_spill(fixture_server, pctx):
+    url = fixture_server + "/page.html"
+    assert isinstance(bt.browser_open(url=url), ToolSuccess)
+    _js("document.getElementById('out').textContent = 'y'.repeat(30000)")
+    r = bt.browser_read(selector="#out", max_chars=1000, project_ctx=pctx)
+    [spill] = _spills(pctx)
+    assert spill.name.endswith("-browser_read.txt")
+    assert spill.read_text() == "y" * 30000
+    assert str(r).split("\n")[-1] == (
+        f"[Truncated: page text cut to 1000 of 30000 characters. "
+        f"The full text is in {spill}.]")
+
+
+def test_webmcp_spills(fixture_server, pctx):
+    url = fixture_server + "/webmcp_main.html"
+    assert isinstance(bt.browser_open(url=url), ToolSuccess)
+    inline = _payload(bt.browser_webmcp_call(name="echo",
+                                             arguments={"text": "z" * 3000}))
+    r = bt.browser_webmcp_call(name="echo", arguments={"text": "z" * 3000},
+                               max_chars=100, project_ctx=pctx)
+    [spill] = _spills(pctx)
+    assert spill.name.endswith("-browser_webmcp_call.json")
+    assert spill.read_text() == inline
+    assert f"The full result is in {spill}." in str(r)
+    full_list = _payload(bt.browser_webmcp_list())
+    r = bt.browser_webmcp_list(max_chars=50, project_ctx=pctx)
+    [list_spill] = [p for p in _spills(pctx) if p != spill]
+    assert list_spill.name.endswith("-browser_webmcp_list.json")
+    assert list_spill.read_text() == full_list
+    assert f"The full result is in {list_spill}." in str(r)
+
+
+def test_no_spill_under_max_chars(fixture_server, pctx):
+    assert isinstance(bt.browser_open(url=fixture_server + "/page.html"),
+                      ToolSuccess)
+    r = bt.browser_eval(script="'x'.repeat(98)", max_chars=100,
+                        project_ctx=pctx)
+    assert str(r).endswith('\n"' + "x" * 98 + '"')
+    assert _spills(pctx) == []
+    assert list(pctx.scratch_dir.iterdir()) == []
+
+
+def test_no_project_context_truncates_as_today(fixture_server):
+    url = fixture_server + "/page.html"
+    assert isinstance(bt.browser_open(url=url), ToolSuccess)
+    from zendriver_tools_format import format_eval
+    r = bt.browser_eval(script="'x'.repeat(500)", max_chars=10)
+    assert str(r) == format_eval(url, '"' + "x" * 500 + '"', 10)
+
+
+def test_spill_that_cannot_be_written(fixture_server, pctx):
+    url = fixture_server + "/page.html"
+    assert isinstance(bt.browser_open(url=url), ToolSuccess)
+    pctx.scratch_dir.chmod(0o500)
+    try:
+        r = bt.browser_eval(script="'x'.repeat(500)", max_chars=10,
+                            project_ctx=pctx)
+    finally:
+        pctx.scratch_dir.chmod(0o700)
+    assert isinstance(r, ToolSuccess), r
+    lines = str(r).split("\n")
+    assert lines[0] == untrusted_line(url)
+    assert lines[1] == (
+        "[Truncated: the JSON result is 502 characters; showing the first 10. "
+        "The full result could not be saved: Permission denied.]")
+    assert lines[2] == '"' + "x" * 9
+    assert _spills(pctx) == []

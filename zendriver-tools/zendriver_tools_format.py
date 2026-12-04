@@ -17,22 +17,33 @@ def _head(url, note):
     return f"{header}\n{note}" if note else header
 
 
-def format_read(url: str, text: str, max_chars: int, note: str = None) -> str:
+def _where(what, spill, spill_error):
+    """The spill clause of a truncation notice (spec §3.2)."""
+    if spill is not None:
+        return f" The full {what} is in {spill}."
+    if spill_error is not None:
+        return f" The full {what} could not be saved: {spill_error}."
+    return ""
+
+
+def format_read(url: str, text: str, max_chars: int, note: str = None,
+                spill=None, spill_error: str = None) -> str:
     header = _head(url, note)
     if len(text) <= max_chars:
         return f"{header}\n{text}"
     notice = (f"[Truncated: page text cut to {max_chars} of {len(text)} "
-              f"characters.]")
+              f"characters.{_where('text', spill, spill_error)}]")
     return f"{header}\n{text[:max_chars]}\n{notice}"
 
 
 def format_eval(url: str, json_text: str, max_chars: int,
-                note: str = None) -> str:
+                note: str = None, spill=None, spill_error: str = None) -> str:
     header = _head(url, note)
     if len(json_text) <= max_chars:
         return f"{header}\n{json_text}"
     notice = (f"[Truncated: the JSON result is {len(json_text)} characters; "
-              f"showing the first {max_chars}.]")
+              f"showing the first {max_chars}."
+              f"{_where('result', spill, spill_error)}]")
     return f"{header}\n{notice}\n{json_text[:max_chars]}"
 
 

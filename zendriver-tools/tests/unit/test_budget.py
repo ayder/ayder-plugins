@@ -46,3 +46,39 @@ def test_max_chars_one_and_long_url():
         assert payload[0] in body
         # exactly one payload character survives
         assert sum(body.count(c) for c in set(payload)) >= 1
+
+
+# --- F1 spill notices (spec §3.2, AC-2) --------------------------------------
+
+def test_eval_notice_names_the_spill_file():
+    js = '"' + "x" * 50 + '"'
+    out = format_eval(URL, js, 5, spill="/s/browser/f.json")
+    assert out.split("\n") == [
+        HEADER,
+        "[Truncated: the JSON result is 52 characters; showing the first 5. "
+        "The full result is in /s/browser/f.json.]",
+        js[:5]]
+
+
+def test_read_notice_names_the_spill_file():
+    out = format_read(URL, "abcdefgh", 3, spill="/s/browser/f.txt")
+    assert out.split("\n") == [
+        HEADER, "abc",
+        "[Truncated: page text cut to 3 of 8 characters. "
+        "The full text is in /s/browser/f.txt.]"]
+
+
+def test_notices_say_when_the_spill_failed():
+    out = format_eval(URL, '"abcdef"', 2, spill_error="Permission denied")
+    assert out.split("\n")[1] == (
+        "[Truncated: the JSON result is 8 characters; showing the first 2. "
+        "The full result could not be saved: Permission denied.]")
+    out = format_read(URL, "abcdef", 2, spill_error="Permission denied")
+    assert out.split("\n")[-1] == (
+        "[Truncated: page text cut to 2 of 6 characters. "
+        "The full text could not be saved: Permission denied.]")
+
+
+def test_spill_arguments_change_nothing_under_max_chars():
+    assert format_eval(URL, '{"a":1}', 100, spill="/x") == HEADER + '\n{"a":1}'
+    assert format_read(URL, "hello", 100, spill_error="e") == HEADER + "\nhello"

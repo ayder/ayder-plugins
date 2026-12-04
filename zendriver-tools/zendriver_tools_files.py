@@ -98,9 +98,14 @@ def write_new(path, text):
     """Create `path` exclusively (never through a final symlink), creating
     its parent folders, and write `text` as UTF-8. Returns (characters,
     bytes). Raises OSError (FileExistsError when the file appeared)."""
-    data = text.encode("utf-8")
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
+    return _create(path, text)
+
+
+def _create(path, text):
+    """Create `path` exclusively in an existing folder and write `text`."""
+    data = text.encode("utf-8")
     flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
     fd = os.open(path, flags, 0o600)
     try:
@@ -118,12 +123,15 @@ def write_spill(project_ctx, tool, ext, text, now):
     then -2, -3 and so on when taken. `now` (a datetime) is the clock.
     Returns the path. Raises SaveRefused or OSError."""
     folder = spill_dir(project_ctx)
+    # Made once, outside the loop: a FileExistsError from mkdir (a file in
+    # the folder's place) is a failure, not a taken name.
+    folder.mkdir(parents=True, exist_ok=True)
     stem = f"{now:%Y%m%d-%H%M%S}-{tool}"
     n = 1
     while True:
         name = f"{stem}.{ext}" if n == 1 else f"{stem}-{n}.{ext}"
         try:
-            write_new(folder / name, text)
+            _create(folder / name, text)
         except FileExistsError:
             n += 1
             continue

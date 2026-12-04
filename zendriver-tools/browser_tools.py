@@ -64,28 +64,30 @@ def _deliver(fmt, url, payload, max_chars, save_path, project_ctx, tool,
     """The tool's output for a payload: written to save_path when given,
     otherwise fmt (format_eval or format_read) under max_chars. A payload
     over max_chars is first spilled whole to a new file named in the notice
-    (spec §3.2); with no project context it is cut as before. A write that
-    fails after the call returns the payload under max_chars with the error,
-    so the result of a call that ran is never lost."""
-    if save_path is None:
-        if len(payload) <= max_chars or project_ctx is None:
-            return fmt(url, payload, max_chars, note=note)
-        ext = "txt" if fmt is format_read else "json"
+    (spec §3.2); with no project context it is cut as before. A save_to
+    write that fails after the call adds the error and falls back to the
+    inline output with its spill, so the result of a call that ran is
+    never dropped (spec §3.1, review H1)."""
+    if save_path is not None:
         try:
-            spill = zf.write_spill(project_ctx, tool, ext, payload,
-                                   datetime.datetime.now())
-        except (OSError, zf.SaveRefused) as e:
-            err = getattr(e, "strerror", None) or str(e)
-            return fmt(url, payload, max_chars, note=note, spill_error=err)
-        return fmt(url, payload, max_chars, note=note, spill=spill)
-    try:
-        write = zf.write_replace if overwrite else zf.write_new
-        chars, nbytes = write(save_path, payload)
-    except OSError as e:
-        note = f"[Not saved to {save_path}: {e.strerror or e}.]"
+            write = zf.write_replace if overwrite else zf.write_new
+            chars, nbytes = write(save_path, payload)
+        except OSError as e:
+            failed = f"[Not saved to {save_path}: {e.strerror or e}.]"
+            note = failed if note is None else f"{failed}\n{note}"
+        else:
+            return format_saved(url, payload, save_path, chars, nbytes,
+                                preview_chars)
+    if len(payload) <= max_chars or project_ctx is None:
         return fmt(url, payload, max_chars, note=note)
-    return format_saved(url, payload, save_path, chars, nbytes,
-                        preview_chars)
+    ext = "txt" if fmt is format_read else "json"
+    try:
+        spill = zf.write_spill(project_ctx, tool, ext, payload,
+                               datetime.datetime.now())
+    except (OSError, zf.SaveRefused) as e:
+        err = getattr(e, "strerror", None) or str(e)
+        return fmt(url, payload, max_chars, note=note, spill_error=err)
+    return fmt(url, payload, max_chars, note=note, spill=spill)
 
 
 def _missing_driver(exc):

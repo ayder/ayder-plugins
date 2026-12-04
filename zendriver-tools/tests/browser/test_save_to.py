@@ -197,10 +197,33 @@ def test_write_failure_after_the_call_returns_the_payload(fixture_server, pctx):
     assert lines[0] == untrusted_line(url)
     assert lines[1].startswith(f"[Not saved to {ro / 'r.json'}: ")
     assert "Permission denied" in lines[1]
-    # then today's output under max_chars: notice, then 20 characters
-    assert lines[2].startswith("[Truncated: the JSON result is 52 characters")
-    assert lines[3] == '"' + "x" * 19
     assert not (ro / "r.json").exists()
+    # Review H1 (spec §3.1): the payload is never dropped. Over max_chars it
+    # is spilled whole, and the notice names the spill file.
+    [spill] = _spills(pctx)
+    assert spill.read_text() == '"' + "x" * 50 + '"'
+    assert lines[2] == (
+        f"[Truncated: the JSON result is 52 characters; showing the first 20 "
+        f"(max_chars). The full result is in {spill}; raise max_chars, or "
+        f"use save_to to write it to a file.]")
+    assert lines[3] == '"' + "x" * 19
+
+
+def test_write_failure_under_max_chars_returns_it_all(fixture_server, pctx):
+    url = fixture_server + "/page.html"
+    assert isinstance(bt.browser_open(url=url), ToolSuccess)
+    ro = pctx.scratch_dir / "ro"
+    ro.mkdir()
+    ro.chmod(0o500)
+    try:
+        r = bt.browser_eval(script="'short'", save_to="ro/r.json",
+                            project_ctx=pctx)
+    finally:
+        ro.chmod(0o700)
+    lines = str(r).split("\n")
+    assert lines[1].startswith("[Not saved to ")
+    assert lines[2:] == ['"short"']
+    assert _spills(pctx) == []
 
 
 def test_failed_browser_call_creates_no_file(fixture_server, pctx):

@@ -803,7 +803,6 @@ def test_a_retried_loop_starts_again_without_its_old_values(fixture_server,
     assert not any("iterations failed" in n for n in notes), notes
 
 
-
 def test_an_eval_cut_off_by_a_navigation_gives_a_short_error(fixture_server,
                                                              pctx):
     """Review N2: the driver's message alone, not its command and params,

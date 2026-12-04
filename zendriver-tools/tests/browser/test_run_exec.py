@@ -90,6 +90,7 @@ def test_wait_for_needs_a_rendered_box(fixture_server, pctx):
         "step's timeout_seconds to wait longer.")
     assert partial["error"] == {
         "step": "steps[1]", "name": "hidden", "iteration": None,
+        "tab": "t1",
         "url": f"{fixture_server}/run_list.html",
         "message": "the step exceeded its deadline (timeout_seconds=1): "
                    "selector '#hidden' not visible. Raise the step's "
@@ -294,6 +295,7 @@ def test_a_failure_stops_the_run_and_keeps_what_was_collected(
     url2 = f"{base}/run_item.html?n=2"
     assert partial["error"] == {
         "step": "steps[2].steps[2]", "name": "price", "iteration": [1],
+        "tab": "t1",
         "url": url2,
         "message": "the step exceeded its deadline (timeout_seconds=1): "
                    "selector '.price' not visible. Raise the step's "
@@ -330,6 +332,7 @@ def test_continue_records_the_failure_and_nulls_the_iteration(
                              ["Item 3", "30"]]
     assert out["errors"] == [{
         "step": "steps[1].steps[2]", "name": "price", "iteration": [1],
+        "tab": "t1",
         "url": f"{base}/run_item.html?n=2",
         "message": "the step exceeded its deadline (timeout_seconds=1): "
                    "selector '.price' not found. Raise the step's "

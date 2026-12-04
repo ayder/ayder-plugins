@@ -630,8 +630,9 @@ async def navigate_work(ctx, url, profile=None, headless=None, console=None,
 
 
 async def activate(ts):
-    """Bring a tab to the front: Chrome renders only the foreground tab, so
-    the current tab is kept there (spec §8.1, U4)."""
+    """Bring a tab to the front, so a visible window shows the tab the
+    tools act on (spec §8.1, U4). Not for rendering: focus emulation keeps
+    every tab the plugin set up rendering (phase 4 review T1)."""
     from zendriver import cdp
     await state.browser.connection.send(
         cdp.target.activate_target(ts.tab.target_id))

@@ -163,7 +163,7 @@ Drive a real Chrome browser from ayder: read JavaScript-heavy pages, debug a loc
 
 Results longer than `max_chars` are saved whole to a file in the session scratch directory; `save_to` writes a result to a file of your choosing instead. Limits are defaults you can raise per call (`timeout_seconds` has no upper limit), and each limit message names the parameter to raise.
 
-Every tool acts on the current tab, which is kept in front so that its page renders.
+Every tool acts on the current tab, which is kept in front so that a visible window shows it.
 
 Permissions: `http` for open and navigate, `r` for read, console, tabs and WebMCP list, `x` for click, type, press, eval, WebMCP call and run, `w` for close. All but read, console, tabs and WebMCP list are blocked in safe mode.
 

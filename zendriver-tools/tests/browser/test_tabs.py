@@ -1,5 +1,6 @@
 """F6 tabs (spec §8.1, AC-10): ids, the current tab, tabs the page opens,
 browser_tabs and browser_close(tab), through the tools in real Chrome."""
+import asyncio
 import json
 import time
 
@@ -29,6 +30,35 @@ def _tab_line(r):
     return _ok(r).split("\n")[1]
 
 
+def _front():
+    """The ids of the tabs Chrome has in front (spec §8.1, U4).
+
+    This reads below the tools, because no tool can see it. Focus
+    emulation (§8.3) keeps every tab the plugin set up rendering and
+    "visible", whichever tab is in front (phase 4 review T1). So, as the
+    review's probe G does, it switches focus emulation off on every tab
+    for a moment, reads document.visibilityState from each, and switches
+    it on again."""
+    _ok(bt.browser_tabs())   # a tab the page just opened is set up
+
+    async def work(ctx):
+        from zendriver import cdp
+        tabs = dict(state.tabs)
+        try:
+            for ts in tabs.values():
+                await ts.tab.send(
+                    cdp.emulation.set_focus_emulation_enabled(False))
+            await asyncio.sleep(0.5)
+            return [i for i, ts in tabs.items()
+                    if await ts.tab.evaluate("document.visibilityState")
+                    == "visible"]
+        finally:
+            for ts in tabs.values():
+                await ts.tab.send(
+                    cdp.emulation.set_focus_emulation_enabled(True))
+    return state.run_call(work, timeout_s=10, pin=False)
+
+
 # -- browser_open(new_tab=true) (plan 4.2) ------------------------------------
 
 @pytest.mark.parametrize("console", [None, False])
@@ -48,8 +78,8 @@ def test_new_tab_opens_t2_and_makes_it_current(fixture_server, console):
         f"t2 | {base}/nav.html | ")
     assert _tab_line(bt.browser_click(selector="a")).startswith("t2 | ")
     assert list(state.tabs) == ["t1", "t2"]
-    # The current tab is the foreground tab, so it renders.
-    assert _value("document.visibilityState") == "visible"
+    # The current tab is in front.
+    assert _front() == ["t2"]
     r = bt.browser_open(url=f"{base}/page.html", new_tab=True)
     assert _tab_line(r).startswith(f"t3 | {base}/page.html | ")
 
@@ -121,21 +151,22 @@ def test_the_list_marks_the_current_tab(fixture_server):
 
 
 @pytest.mark.parametrize("console", [None, False])
-def test_switch_to_makes_a_tab_current_and_visible(fixture_server, console):
+def test_switch_to_makes_a_tab_current_and_in_front(fixture_server,
+                                                   console):
     base = fixture_server
     _ok(bt.browser_open(url=f"{base}/page.html", console=console))
     _ok(bt.browser_open(url=f"{base}/search.html", new_tab=True))
-    assert _value("document.visibilityState") == "visible"
+    assert _front() == ["t2"]
     assert _ok(bt.browser_tabs(switch_to="t1")).split("\n")[1:] == [
         f"* t1 | {base}/page.html | Fixture Page",
         f"t2 | {base}/search.html | Search Box"]
-    assert _value("[location.pathname, document.visibilityState]") == [
-        "/page.html", "visible"]
+    assert _value("location.pathname") == "/page.html"
+    assert _front() == ["t1"]
     assert _tab_line(bt.browser_navigate(url=f"{base}/nav.html")).startswith(
         "t1 | ")
     _ok(bt.browser_tabs(switch_to="t2"))
-    assert _value("[location.pathname, document.visibilityState]") == [
-        "/search.html", "visible"]
+    assert _value("location.pathname") == "/search.html"
+    assert _front() == ["t2"]
 
 
 def test_an_unknown_id_is_refused(fixture_server):
@@ -170,8 +201,8 @@ def test_closing_the_current_tab_picks_the_lowest_id(fixture_server, console):
     assert _ok(bt.browser_tabs()).split("\n")[1:] == [
         f"* t1 | {base}/page.html | Fixture Page",
         f"t3 | {base}/nav.html | Nav Page"]
-    assert _value("[location.pathname, document.visibilityState]") == [
-        "/page.html", "visible"]
+    assert _value("location.pathname") == "/page.html"
+    assert _front() == ["t1"]
     # Ids are never reused.
     r = bt.browser_open(url=f"{base}/search.html", new_tab=True)
     assert _tab_line(r).startswith("t4 | ")
@@ -185,8 +216,8 @@ def test_closing_another_tab_leaves_the_current_one(fixture_server):
     assert _ok(bt.browser_tabs()).split("\n")[1:] == [
         f"t2 | {base}/search.html | Search Box",
         f"* t3 | {base}/nav.html | Nav Page"]
-    assert _value("[location.pathname, document.visibilityState]") == [
-        "/nav.html", "visible"]
+    assert _value("location.pathname") == "/nav.html"
+    assert _front() == ["t3"]
 
 
 def test_closing_the_last_tab_closes_the_browser(fixture_server):
@@ -227,8 +258,8 @@ def test_tabs_the_page_opens_get_the_next_id_without_switching(
     base = fixture_server
     _ok(bt.browser_open(url=f"{base}/tabs_opener.html", console=console))
     _ok(bt.browser_click(selector="#blank"))
-    # The current tab stays in the foreground (H6, U4).
-    assert _value("document.visibilityState") == "visible"
+    # The current tab is brought back in front (U4).
+    assert _front() == ["t1"]
     _ok(bt.browser_click(selector="#opener"))
     _ok(bt.browser_click(selector="#open"))
     assert _rows(bt.browser_tabs()) == [
@@ -236,23 +267,8 @@ def test_tabs_the_page_opens_get_the_next_id_without_switching(
         f"t2 | {base}/page.html | Fixture Page",
         f"t3 | {base}/search.html | Search Box",
         f"t4 | {base}/webmcp_instant.html | WebMCP Instant"]
-    assert _value("[location.pathname, document.visibilityState]") == [
-        "/tabs_opener.html", "visible"]
-
-
-def test_the_current_tab_still_settles_a_lazy_page(fixture_server):
-    """H6: a page-opened tab must not leave the current tab hidden, where
-    lazy loading and settle stop."""
-    base = fixture_server
-    _ok(bt.browser_open(url=f"{base}/tabs_opener.html"))
-    _ok(bt.browser_click(selector="#blank"))
-    _ok(bt.browser_navigate(url=f"{base}/settle_lazy.html"))
-    empty = "[...document.images].filter(i => !i.getAttribute('src')).length"
-    assert _value(empty) > 10
-    r = bt.browser_eval(script=empty + " + ',' + [...document.images]"
-                        ".every(i => i.complete && i.naturalWidth === 1)",
-                        settle=True)
-    assert _ok(r).split("\n")[1] == '"0,true"'
+    assert _value("location.pathname") == "/tabs_opener.html"
+    assert _front() == ["t1"]
 
 
 def test_a_page_opened_tab_lists_its_webmcp_tools(fixture_server):
@@ -307,7 +323,7 @@ def test_a_popup_that_closes_itself_leaves_the_list(fixture_server):
     assert _until(lambda: len(_rows(bt.browser_tabs())) == 1)
     assert _rows(bt.browser_tabs()) == [
         f"* t1 | {base}/tabs_opener.html | Tab Opener"]
-    assert _value("document.visibilityState") == "visible"
+    assert _front() == ["t1"]
 
 
 @pytest.mark.parametrize("console", [None, False])
@@ -330,6 +346,7 @@ def test_when_the_current_tab_closes_itself_the_lowest_id_is_current(
         f"* t1 | {base}/tabs_opener.html | Tab Opener",
         f"t2 | {base}/page.html | Fixture Page"]
     assert _value("location.pathname") == "/tabs_opener.html"
+    assert _front() == ["t1"]
 
 
 def test_when_the_last_tab_closes_itself_the_browser_closes(fixture_server):

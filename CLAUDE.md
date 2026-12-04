@@ -6,4 +6,4 @@ Follow the testing guidelines in `.ayder/TESTING_SETUP.md` when writing, changin
 
 ## Plugins from GitHub
 
-Follow `docs/PLUGIN_GITHUB_SOURCES.md` for plugin versions and for branch and tag names, so that `ayder install-plugin` and update checks resolve them.
+Follow `docs/PLUGIN_GITHUB_SOURCES.md` for plugin versions and for branch and tag names, so that `ayder plugin install` and update checks resolve them.

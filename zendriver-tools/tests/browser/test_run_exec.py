@@ -720,3 +720,16 @@ def test_a_relative_goto_from_page_data_follows_the_page(fixture_server,
     assert out["vars"]["links"][0] == "run_item.html?n=1"
     assert out["vars"]["page"] == [f"{base}/run_item.html?n={n}"
                                    for n in (1, 2, 3)]
+
+
+def test_until_sees_the_iteration_that_just_finished(fixture_server, pctx):
+    """Review L6: in until, lists include the iteration that just ended,
+    a failed one as null."""
+    out, notes = _ok(_run(pctx, [
+        {"goto": f"{fixture_server}/run_list.html"},
+        {"repeat": [
+            {"as": "n", "eval": "window.k = (window.k || 0) + 1"},
+            {"eval": "if (vars.n === 2) throw new Error('two'); 1"}],
+         "on_error": "continue", "until": "lists.n.length === 3"}]))
+    assert out["vars"]["n"] == [1, None, 3]
+    assert notes[-1] == "1 of 3 iterations failed; see errors."

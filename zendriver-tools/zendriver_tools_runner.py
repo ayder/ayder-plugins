@@ -628,6 +628,9 @@ class _Frame:
         self.index = -1
         self.current = {}
         self.lists = {name: [] for name in collected}
+        # While a repeat's until runs: whether the iteration that just
+        # finished is discarded (it counts in `lists`, review L6), else None.
+        self.finishing = None
 
 
 class Variables:
@@ -724,10 +727,16 @@ class Variables:
 
     def lists_object(self):
         """`lists`: for the names the running loops collect, the values of
-        their finished iterations."""
+        their finished iterations; in a repeat's until, the iteration that
+        just finished included."""
         merged = {}
         for frame in self.frames:
-            merged.update({k: list(v) for k, v in frame.lists.items()})
+            for name, values in frame.lists.items():
+                values = list(values)
+                if frame.finishing is not None:
+                    values.append(None if frame.finishing
+                                  else frame.current.get(name))
+                merged[name] = values
         return merged
 
     def output(self):
@@ -1244,9 +1253,11 @@ class Runner:
                         raise
                     self.errors.append(e.error)
                     discard = True
+                frame.finishing = discard
                 try:
                     done = _truthy(await self._condition(step, path, "until"))
                 finally:
+                    frame.finishing = None
                     self.vars.end_iteration(frame, discard=discard)
                 if done:
                     return i + 1

@@ -145,7 +145,8 @@ def _forget_lost_browser(exc=None):
             return
         await asyncio.get_running_loop().run_in_executor(
             None, zb.close_worker, b, handle, state.profile_dir,
-            state.profile_kind == "throwaway", ctx.deadline)
+            state.profile_kind == "throwaway", ctx.deadline,
+            state.leftovers)
 
     try:
         state.run_call(work, timeout_s=10, limit=None)

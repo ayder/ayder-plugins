@@ -18,7 +18,14 @@ import threading
 import time
 from collections import deque
 
+import zendriver_tools_leftovers as zleft
+
 browser = None          # the zendriver Browser, once started
+# The Chrome's singleton folder to remove after it exits (D55): a
+# zendriver_tools_leftovers.Leftovers, or None.
+leftovers = None
+# Its browser websocket, for a clean close without the event loop (D55).
+cdp_url = None
 handle = None           # recorded Popen handle of the Chrome child we launched
 profile_dir = None      # active profile directory (Path)
 profile_kind = None     # "throwaway" | "persistent:<name>"
@@ -292,9 +299,11 @@ def clear_browser():
     the normal close and by the clean-up of a launch that failed."""
     global browser, handle, profile_dir, profile_kind, headless_setting
     global console_auto, webmcp_setting, device_setting
-    global webmcp_response_event
+    global webmcp_response_event, leftovers, cdp_url
     browser = None
     handle = None
+    leftovers = None
+    cdp_url = None
     profile_dir = None
     profile_kind = None
     headless_setting = None
@@ -320,6 +329,8 @@ class CallCtx:
         self.launch_began = False
         self.browser = None
         self.handle = None
+        # Its Chrome's singleton folder (D55), once started.
+        self.leftovers = None
         self.profile_dir = None
         self.throwaway = False
         # What the call is waiting for, named in its deadline message.
@@ -523,13 +534,14 @@ def _finish_cleanup(exec_fut):
 
 
 def _exit_handler():
-    """Normal interpreter exit: end the recorded Chrome child and delete an
-    owned throwaway dir. Uses neither stop() nor the event loop (D12).
+    """Normal interpreter exit: end the recorded Chrome child with a clean
+    close (Browser.close over a plain websocket, then terminate; D55),
+    delete an owned throwaway dir and Chrome's singleton folder. Uses
+    neither stop() nor the event loop (D12).
     Single cleanup owner: if another owner holds cleanup_mutex, take no
     action (executor workers are joined before ordinary atexit handlers,
     so this is unreachable in practice)."""
     import shutil
-    import subprocess
 
     h = handle
     if h is None and browser is not None:
@@ -538,24 +550,28 @@ def _exit_handler():
         return
     if not cleanup_mutex.acquire(timeout=2):
         return
+    lo = leftovers
     try:
         try:
-            if h.poll() is None:
-                h.terminate()
-                try:
-                    h.wait(timeout=5)
-                except subprocess.TimeoutExpired:
-                    h.kill()
-                    try:
-                        h.wait(timeout=2)
-                    except subprocess.TimeoutExpired:
-                        pass
+            if lo is not None and h.poll() is None:
+                lo.read()       # if not known yet, while it runs
+        except Exception:
+            pass
+        try:
+            # A clean close over a plain websocket, then terminate (D55).
+            zleft.end_chrome(h, cdp_url)
         except Exception:
             pass
         try:
             if h.poll() is not None and profile_kind == "throwaway" \
                     and profile_dir is not None:
                 shutil.rmtree(profile_dir, ignore_errors=True)
+        except Exception:
+            pass
+        try:
+            # Chrome's singleton folder (D55).
+            if lo is not None and h.poll() is not None:
+                lo.remove()
         except Exception:
             pass
     finally:
@@ -591,6 +607,9 @@ def reset_for_test():
     _lock = None
     browser = None
     handle = None
+    global leftovers, cdp_url
+    leftovers = None
+    cdp_url = None
     profile_dir = None
     profile_kind = None
     headless_setting = None

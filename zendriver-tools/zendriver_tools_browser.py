@@ -14,6 +14,7 @@ from pathlib import Path
 
 import zendriver_tools_chrome as chrome
 import zendriver_tools_console as zconsole
+import zendriver_tools_leftovers as zleft
 import zendriver_tools_profiles as profiles
 import zendriver_tools_state as state
 import zendriver_tools_webmcp as zwebmcp
@@ -406,20 +407,40 @@ async def wait_webmcp_response(invocation_id, deadline, name):
                 f"WebMCP tool '{name}' did not answer")
 
 
-def close_worker(b, handle, directory, throwaway, end):
+def close_worker(b, handle, directory, throwaway, end, leftovers=None):
     """One executor worker owns the WHOLE normal shutdown: it takes
-    cleanup_mutex BEFORE stop() (which itself signals the child), runs
-    stop() on the loop and awaits it, confirms the reap through the
-    recorded handle, deletes only an owned throwaway dir, resets state.
-    Runs in an executor worker, never on the daemon loop thread."""
+    cleanup_mutex BEFORE stop(), runs stop() on the loop and awaits it
+    (Browser.close), lets Chrome exit by itself for up to CLOSE_WAIT_SECONDS,
+    then terminates and kills as before, confirms the reap through the
+    recorded handle, deletes only an owned throwaway dir and Chrome's
+    singleton folder (D55), resets state. Runs in an executor worker, never on the
+    daemon loop thread."""
     import shutil
+    import subprocess
     with state.cleanup_mutex:
         try:
+            if leftovers is not None and handle is not None \
+                    and handle.poll() is None:
+                leftovers.read()    # if still unknown, while it runs
+        except Exception:
+            pass
+        try:
+            # zendriver's stop() sends Browser.close and then terminates at
+            # once, before Chrome can exit by itself and remove its
+            # singleton folder; the handle is ours to end (D55).
+            b._process = None
             fut = asyncio.run_coroutine_threadsafe(b.stop(), state.loop)
             fut.result(timeout=max(0.0, end - time.monotonic()))
         except Exception:
             pass
         if handle is not None:
+            try:
+                handle.wait(timeout=max(0.0, min(
+                    CLOSE_WAIT_SECONDS, end - time.monotonic())))
+            except subprocess.TimeoutExpired:
+                pass
+            except Exception:
+                pass
             try:
                 if handle.poll() is None:
                     handle.terminate()
@@ -433,7 +454,12 @@ def close_worker(b, handle, directory, throwaway, end):
         reaped = handle is None or handle.poll() is not None
         if throwaway and reaped and directory is not None:
             shutil.rmtree(directory, ignore_errors=True)
+        if reaped and leftovers is not None:
+            leftovers.remove()
         state.clear_browser()
+
+
+CLOSE_WAIT_SECONDS = zleft.CLOSE_WAIT_SECONDS
 
 
 def webmcp_flags(webmcp):
@@ -511,7 +537,19 @@ def connection_tries(seconds_left):
                math.ceil(round(seconds_left / CONNECTION_TRY_INTERVAL, 6)))
 
 
-def make_open_config(exe, directory, headless, webmcp, seconds_left=None):
+# A throwaway profile starts without what a fresh profile leaves in the
+# user's temp folders when its Chrome is killed (D55, the user's
+# decisions): the component updater (url_fetcher and Unpacker folders),
+# the default apps (.com.google.Chrome.XXXXXX CRX files) and the app-bundle
+# clone. zendriver merges every --disable-features into its own single
+# switch (merge_disable_features_args), as Chrome reads only the last one.
+# A named profile keeps Chrome's defaults.
+THROWAWAY_FLAGS = ["--disable-component-update", "--disable-default-apps",
+                   "--disable-features=MacAppCodeSignClone"]
+
+
+def make_open_config(exe, directory, headless, webmcp, seconds_left=None,
+                     throwaway=False):
     """The zd.Config open_work launches with; extracted so the launch flags are
     unit-testable without Chrome (AC-W13)."""
     import zendriver as zd
@@ -521,7 +559,8 @@ def make_open_config(exe, directory, headless, webmcp, seconds_left=None):
         headless=headless,
         browser_executable_path=str(exe),
         browser_args=webmcp_flags(webmcp)
-        + ["--window-size=%d,%d" % WINDOW_SIZE],
+        + ["--window-size=%d,%d" % WINDOW_SIZE]
+        + (THROWAWAY_FLAGS if throwaway else []),
         browser_connection_timeout=CONNECTION_TRY_INTERVAL,
         browser_connection_max_tries=connection_tries(seconds_left),
     )
@@ -741,7 +780,8 @@ async def stop_browser(deadline):
     try:
         await asyncio.get_running_loop().run_in_executor(
             None, close_worker, state.browser, state.handle,
-            state.profile_dir, state.profile_kind == "throwaway", deadline)
+            state.profile_dir, state.profile_kind == "throwaway", deadline,
+            state.leftovers)
     finally:
         _stopping = False
 
@@ -872,7 +912,7 @@ async def _launch(ctx, url, profile, headless, console, webmcp, device):
     ctx.profile_dir = directory
     ctx.throwaway = throwaway
     config = make_open_config(exe, directory, h, webmcp,
-                              ctx.deadline - time.monotonic())
+                              ctx.deadline - time.monotonic(), throwaway)
     state.webmcp_setting = True if webmcp is None else webmcp
     state.device_setting = "desktop" if device is None else device
     b = zd.Browser(config)   # retained BEFORE awaiting start (finding 2)
@@ -881,8 +921,16 @@ async def _launch(ctx, url, profile, headless, console, webmcp, device):
     state.waiting("Chrome did not answer")
     await _start_watching(b, exe)
     ctx.handle = b._process
+    # Its singleton folder, removed after it exits (D55).
+    ctx.leftovers = zleft.Leftovers(directory)
+    ctx.leftovers.read()
     state.browser = b
     state.handle = b._process
+    state.leftovers = ctx.leftovers
+    try:
+        state.cdp_url = b.websocket_url
+    except Exception:
+        state.cdp_url = None
     state.profile_dir = directory
     state.profile_kind = kind
     state.headless_setting = h

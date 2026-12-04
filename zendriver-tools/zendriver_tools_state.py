@@ -338,6 +338,10 @@ class CallCtx:
         # is browser_run's (step, path) running then, else None.
         self.sent = None
         self.step = None
+        # The running step does not hold its tab (a switch_tab to "opener"
+        # or an id, D52): a tab closing then hands the call over to the tab
+        # that became current instead of failing it.
+        self.loose = False
 
     async def tab_closed_after(self, exc):
         """After the work failed with `exc`: True when the call's tab

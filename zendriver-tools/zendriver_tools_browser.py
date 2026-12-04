@@ -778,7 +778,11 @@ async def _on_target_destroyed(event):
             await stop
             return
         now = state.remove_tab(ts, by_itself=True)
-        if call is not None:
+        if call is not None and call.loose and now is not None:
+            # A switch_tab step does not hold its tab (D52): the run goes
+            # on from the tab that became current; the step says where.
+            state.make_current(now)
+        elif call is not None:
             call.tab_gone(state.current_id)
         elif now is not None:
             # Between calls: the next tool's output says so (D50).

@@ -736,6 +736,10 @@ def _run_notes(runner, started):
     notes = []
     if started:
         notes.append(STARTED_NOTICE)
+    if runner.ended_in is not None:
+        # The agent's next call acts there (D52, advice-4 B).
+        notes.append(f"[The run ended in tab {runner.ended_in}; it started "
+                     f"in {runner.start_id}.]")
     if runner.errors:
         n = runner.iterations
         notes.append(f"{len(runner.errors)} of {n} iteration"

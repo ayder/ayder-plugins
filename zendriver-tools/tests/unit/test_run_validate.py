@@ -84,6 +84,13 @@ def test_the_header_counts_the_problems():
     ({"press": "a", "modifiers": ["Hyper"]}, "unknown modifier 'Hyper'"),
     ({"settle": False}, "settle must be true or an options object"),
     ({"settle": "false"}, "settle must be true or an options object"),
+    ({"switch_tab": "newset"}, 'switch_tab must be "newest", "opener" or '
+     'a tab id such as "t3"; did you mean "newest"?'),
+    ({"switch_tab": "3"}, 'switch_tab must be "newest", "opener" or a tab '
+     'id such as "t3"'),
+    ({"switch_tab": ""}, "switch_tab must be a non-empty string"),
+    ({"switch_tab": "opener", "navigation_start_seconds": 1},
+     'unknown key "navigation_start_seconds" for switch_tab'),
     ({"settle": None}, "settle must be true or an options object"),
     ({"settle": "yes"}, "settle must be true, false or an object with any "
      "of: max_scrolls, idle_ms, max_wait_per_scroll_seconds, "

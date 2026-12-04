@@ -844,14 +844,14 @@ LOST_BROWSER_WAIT = 1.0
 
 
 async def _lost_browser_after(exc):
-    """_lost_browser() after a step failed with `exc`. A driver error (not
-    one of the runner's own messages) may be the first sign of a Chrome
-    that stopped, so it waits up to LOST_BROWSER_WAIT for the exit."""
+    """_lost_browser() after a step failed with `exc`. A lost connection may
+    be the first sign of a Chrome that stopped, so after one it waits up to
+    LOST_BROWSER_WAIT for the exit; any other failure does not wait (review
+    N4)."""
     code = _lost_browser()
-    own = isinstance(exc, (VariableError, v.ValidationError,
-                           state.DeadlineExpired, asyncio.TimeoutError)) or (
-        isinstance(exc, actions.ActionError) and not exc.driver)
-    if code is not None or state.browser is None or own:
+    lost = (exc.connection if isinstance(exc, actions.ActionError)
+            else actions.connection_error(exc))
+    if code is not None or state.browser is None or not lost:
         return code
     end = time.monotonic() + LOST_BROWSER_WAIT
     while time.monotonic() < end:

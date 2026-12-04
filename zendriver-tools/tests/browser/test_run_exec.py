@@ -836,3 +836,23 @@ def test_the_skills_paging_example_reads_every_page(fixture_server, pctx):
     assert out["vars"] == {"pages": 3,
                            "rows": ["Item 1", "Item 2", "Item 3"],
                            "more": [True, True, False]}
+
+
+@pytest.mark.parametrize("failing", [
+    {"press": "${key}"},                            # not a key name
+    {"screenshot": "../${key}.png"},                # leaves its folder
+    {"eval": "location.href = 'run_item.html?n=1';"
+             "await new Promise(r => setTimeout(r, 3000))"},   # Chrome's answer
+])
+def test_a_failure_with_chrome_running_does_not_wait(fixture_server, pctx,
+                                                     failing):
+    """Review N4: only a lost connection waits for Chrome's exit to show."""
+    import time
+    started = time.monotonic()
+    out, notes = _ok(_run(pctx, [
+        {"goto": f"{fixture_server}/run_list.html"},
+        {"as": "key", "eval": "'NoSuchKey'"},
+        {"for_each": [1, 2, 3, 4, 5], "as": "n", "on_error": "continue",
+         "steps": [failing]}]))
+    assert notes[-1] == "5 of 5 iterations failed; see errors."
+    assert time.monotonic() - started < 3, out["errors"]

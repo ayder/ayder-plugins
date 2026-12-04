@@ -28,13 +28,13 @@ import zendriver_tools_webmcp as zwebmcp
 
 class ActionError(Exception):
     """A failure with its final message: category "execution" (default) or
-    "validation". `driver` marks one that came from a driver error, which
-    may be the first sign of a Chrome that stopped."""
+    "validation". `connection` marks one that came from a lost connection
+    to Chrome, which may be the first sign of a Chrome that stopped."""
 
-    def __init__(self, message, category="execution", driver=False):
+    def __init__(self, message, category="execution", connection=False):
         super().__init__(message)
         self.category = category
-        self.driver = driver
+        self.connection = connection
 
 
 async def check_selector(selector):
@@ -273,6 +273,26 @@ def _protocol_message(e):
     return first or type(e).__name__
 
 
+# What zendriver raises itself when its connection to Chrome goes away; a
+# ProtocolException that answers a command carries Chrome's error object.
+_CONNECTION_MESSAGES = ("target session was detached",
+                        "connection was closed")
+
+
+def connection_error(exc):
+    """Whether exc says the connection to Chrome went away (review N4), as
+    opposed to an answer from a running Chrome or the plugin's own
+    errors."""
+    if type(exc).__name__ == "ProtocolException":
+        first = exc.args[0] if exc.args else None
+        return isinstance(first, str) and first.startswith(
+            _CONNECTION_MESSAGES)
+    if isinstance(exc, (ConnectionError, EOFError)):
+        return True
+    return type(exc).__name__ in ("ConnectionClosed", "ConnectionClosedError",
+                                  "ConnectionClosedOK")
+
+
 async def evaluate(script, bindings=None):
     """Run the agent's script once (spec §7). Returns (json_text, notice).
     A failure raises ActionError("eval failed: …"). `bindings` (vars,
@@ -287,7 +307,7 @@ async def evaluate(script, bindings=None):
         raise ActionError(f"eval failed: {e}") from None
     except ProtocolException as e:
         raise ActionError(f"eval failed: {_protocol_message(e)}",
-                          driver=True) from None
+                          connection=connection_error(e)) from None
     state.waiting(None)
     return json_text, notice
 

@@ -607,6 +607,21 @@ async def activate(ts):
         cdp.target.activate_target(ts.tab.target_id))
 
 
+async def sync_tabs():
+    """Check the tabs against Chrome's targets, so a tab that closed is no
+    longer listed (spec §8.1: listing is up to date). Returns the page
+    targets' info by target id."""
+    from zendriver import cdp
+    infos = await state.browser.connection.send(cdp.target.get_targets())
+    pages = {i.target_id: i for i in infos if i.type_ == "page"}
+    for ts in list(state.tabs.values()):
+        if ts.tab.target_id not in pages:
+            now = state.remove_tab(ts)
+            if now is not None:
+                await activate(now)
+    return pages
+
+
 async def new_tab_work(ctx, url, profile=None, headless=None, console=None,
                        webmcp=None, device=None):
     """browser_open(new_tab=true) on a running browser: create a tab on

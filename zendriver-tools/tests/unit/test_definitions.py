@@ -15,6 +15,7 @@ EXPECTED = {
     "browser_webmcp_list": ("r", False),
     "browser_webmcp_call": ("x", True),
     "browser_run": ("x", True),
+    "browser_tabs": ("r", False),
 }
 
 SUPPORTED_PARAMS = {
@@ -43,6 +44,7 @@ SUPPORTED_PARAMS = {
     "browser_run": {"script", "script_path", "max_chars", "timeout_seconds",
                     "save_to", "save_in_project", "overwrite",
                     "preview_chars"},
+    "browser_tabs": {"switch_to", "timeout_seconds"},
 }
 
 REQUIRED = {
@@ -58,6 +60,7 @@ REQUIRED = {
     "browser_webmcp_list": [],
     "browser_webmcp_call": ["name"],
     "browser_run": [],
+    "browser_tabs": [],
 }
 
 

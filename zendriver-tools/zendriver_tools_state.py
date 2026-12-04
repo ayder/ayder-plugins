@@ -110,6 +110,18 @@ def add_tab(tab, capture=False):
     return ts
 
 
+def remove_tab(ts):
+    """Forget a closed tab. If it was current, the remaining tab with the
+    lowest id becomes current (spec §8.1); returns that TabState, or None
+    when the closed tab was not current or none remain."""
+    global current_id
+    tabs.pop(ts.id, None)
+    if current_id != ts.id:
+        return None
+    current_id = min(tabs, key=lambda i: int(i[1:])) if tabs else None
+    return tabs.get(current_id)
+
+
 def tab_state(connection):
     """The TabState whose zendriver tab is `connection`, or None."""
     for ts in tabs.values():

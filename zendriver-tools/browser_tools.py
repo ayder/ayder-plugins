@@ -27,8 +27,9 @@ import zendriver_tools_runner as zr
 import zendriver_tools_settle as zsettle
 import zendriver_tools_state as state
 import zendriver_tools_validation as v
-from zendriver_tools_format import (RUN_HEADER, format_eval, format_read,
-                                    format_saved, untrusted_line)
+from zendriver_tools_format import (RUN_HEADER, TABS_HEADER, format_eval,
+                                    format_read, format_saved,
+                                    untrusted_line)
 
 
 def page_line(url, title):
@@ -463,6 +464,43 @@ def browser_console(clear=True, capture=None, timeout_seconds=30):
         body = ("\nConsole capture is off; enable it with "
                 "browser_console(capture=true) or browser_open(console=true).")
     return ToolSuccess(untrusted_line(url) + body)
+
+
+def browser_tabs(switch_to=None, timeout_seconds=30):
+    """List the open tabs, `<id> | <URL> | <title>`, the current one marked
+    with `*`; with switch_to, make that tab current and bring it to the
+    front first (spec §8.1)."""
+    try:
+        v.check_timeout(timeout_seconds)
+        if switch_to is not None:
+            v.require_str(switch_to, "switch_to")
+        _require_browser()
+    except v.ValidationError as e:
+        return _err(e)
+
+    async def work(ctx):
+        pages = await zb.sync_tabs()
+        if switch_to is not None:
+            ts = state.tabs.get(switch_to)
+            if ts is None:
+                raise v.ValidationError(
+                    f"no open tab has the id {switch_to!r}; the open tabs "
+                    f"are {', '.join(state.tabs)}")
+            state.current_id = ts.id
+            await zb.activate(ts)
+        rows = []
+        for ts in state.tabs.values():
+            info = pages.get(ts.tab.target_id)
+            mark = "* " if ts.id == state.current_id else ""
+            rows.append(f"{mark}{ts.id} | {info.url if info else ''} | "
+                        f"{info.title if info else ''}")
+        return rows
+
+    try:
+        rows = state.run_call(work, timeout_s=timeout_seconds)
+    except Exception as e:
+        return _map_error(e)
+    return ToolSuccess(zf.replace_surrogates("\n".join([TABS_HEADER] + rows)))
 
 
 def browser_close(timeout_seconds=30):

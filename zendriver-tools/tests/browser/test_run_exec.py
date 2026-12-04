@@ -820,3 +820,19 @@ def test_an_eval_cut_off_by_a_navigation_gives_a_short_error(fixture_server,
                                "await new Promise(r => setTimeout(r, 3000))")
     assert isinstance(r, ToolError), r
     assert str(r) == "eval failed: Inspected target navigated or closed"
+
+
+def test_the_skills_paging_example_reads_every_page(fixture_server, pctx):
+    """Review N3: the skill's repeat form, on three linked item pages, reads
+    the last page too."""
+    out, _ = _ok(_run(pctx, [
+        {"goto": f"{fixture_server}/run_item.html?n=1"},
+        {"as": "pages", "repeat": [
+            {"as": "rows", "eval": "document.querySelector('#name')"
+                                   ".textContent"},
+            {"as": "more", "eval": "!!document.querySelector('a.next')"},
+            {"if": "vars.more", "then": [{"click": "a.next"}]}],
+         "until": "!vars.more"}]))
+    assert out["vars"] == {"pages": 3,
+                           "rows": ["Item 1", "Item 2", "Item 3"],
+                           "more": [True, True, False]}

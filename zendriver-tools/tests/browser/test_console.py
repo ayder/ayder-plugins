@@ -173,3 +173,18 @@ def test_console_max_entries_is_an_integer_of_1_or_more(value):
     assert isinstance(r, ToolError) and r.category == "validation"
     assert str(r) == ("console_max_entries must be an integer of 1 or more "
                       "(default 500, no upper limit)")
+
+
+def test_a_refused_browser_open_leaves_console_max_entries(fixture_server):
+    """Phase 4 review L1: every option is checked before any is stored."""
+    url = fixture_server + "/page.html"
+    assert isinstance(bt.browser_open(url=url, console=True), ToolSuccess)
+    r = bt.browser_open(url=url, new_tab=True, device="mobile",
+                        console_max_entries=3)
+    assert isinstance(r, ToolError)
+    assert str(r) == ("a different device setting is in use; call "
+                      "browser_close first")
+    assert isinstance(bt.browser_open(url=url, new_tab=True), ToolSuccess)
+    # first-script-marker and m1..m10: all 11 kept, none dropped.
+    lines = _flood(10)
+    assert lines[1] == f"--- {url}" and len(lines) == 2 + 11

@@ -568,6 +568,9 @@ async def open_work(ctx, url, profile, headless, console=None, webmcp=None,
     current tab. On a running browser, exactly navigate_work, or with
     new_tab, open a tab and make it current (spec §8.1).
     console_max_entries applies to the tabs opened from here on (§8.2)."""
+    if state.browser is not None:
+        # Every option is checked before any is stored (review L1).
+        _check_options(profile, headless, webmcp, device)
     if console_max_entries is not None:
         state.console_max_entries = console_max_entries
     if state.browser is not None:

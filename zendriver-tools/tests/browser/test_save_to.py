@@ -407,3 +407,17 @@ def test_preview_chars_validation(fixture_server, pctx, bad):
                         project_ctx=pctx)
     assert isinstance(r, ToolError) and r.category == "validation"
     assert "preview_chars" in str(r)
+
+
+def test_a_path_through_a_file_is_refused_before_the_script(fixture_server,
+                                                             pctx):
+    """Review M6 (spec §3.1): refused before any browser work."""
+    assert isinstance(bt.browser_open(url=fixture_server + "/page.html"),
+                      ToolSuccess)
+    _js("window.__n = 0")
+    (pctx.scratch_dir / "afile").write_text("keep")
+    r = bt.browser_eval(script="++window.__n", save_to="afile/x.json",
+                        project_ctx=pctx)
+    assert isinstance(r, ToolError) and r.category == "validation", r
+    assert "not a folder" in str(r)
+    assert _js("window.__n") == 0                # the script did not run

@@ -148,6 +148,16 @@ def test_folder_is_refused(ctx):
         zf.resolve_save_path(".", ctx)
 
 
+@pytest.mark.parametrize("path", ["afile/x.json", "afile/deeper/x.json"])
+@pytest.mark.parametrize("overwrite", [False, True])
+def test_a_path_through_a_file_is_refused(ctx, path, overwrite):
+    """Review M6: found before any browser work, not at write time."""
+    (ctx.scratch_dir / "afile").write_text("keep")
+    with pytest.raises(zf.SaveRefused, match="afile.*not a folder"):
+        zf.resolve_save_path(path, ctx, overwrite=overwrite)
+    assert (ctx.scratch_dir / "afile").read_text() == "keep"
+
+
 @pytest.mark.parametrize("bad", ["~/x.json", "~", "~other/x.json"])
 def test_tilde_is_refused(ctx, bad):
     with pytest.raises(zf.SaveRefused, match="~"):

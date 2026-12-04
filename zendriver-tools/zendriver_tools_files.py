@@ -91,6 +91,14 @@ def resolve_save_path(save_to, project_ctx, in_project=False, overwrite=False):
             f"save_to {save_to!r} resolves outside {where} {real_base}")
     if real == real_base or real.is_dir():
         raise SaveRefused(f"save_to {save_to!r} names a folder, not a file")
+    # A folder on the way that is an existing file would fail at write
+    # time, after the browser call ran (review M6): refuse it now.
+    for parent in reversed(real.parents):
+        if parent.is_relative_to(real_base) and os.path.lexists(parent) \
+                and not parent.is_dir():
+            raise SaveRefused(
+                f"save_to {save_to!r} runs through {parent}, which is a "
+                "file, not a folder")
     if overwrite:
         if os.path.lexists(real) and not real.is_file():
             raise SaveRefused(

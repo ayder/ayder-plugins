@@ -29,7 +29,9 @@ def own_tmpdir(tmp_path, monkeypatch):
 def test_failed_start_cleanup_and_retry(fixture_server, tmp_path, monkeypatch,
                                         own_tmpdir):
     stub = tmp_path / "stub-chrome"
-    stub.write_text("#!/bin/sh\nexec sleep 30\n")
+    pidfile = tmp_path / "stub.pid"
+    # It writes its pid, then becomes a process that never answers.
+    stub.write_text(f"#!/bin/sh\necho $$ > '{pidfile}'\nexec sleep 30\n")
     os.chmod(stub, 0o755)
     monkeypatch.setenv("AYDER_BROWSER_EXECUTABLE", str(stub))
     before = set(glob.glob(os.path.join(tempfile.gettempdir(), "ayder-zendriver-*")))
@@ -41,6 +43,11 @@ def test_failed_start_cleanup_and_retry(fixture_server, tmp_path, monkeypatch,
     assert state.browser is None
     after = set(glob.glob(os.path.join(tempfile.gettempdir(), "ayder-zendriver-*")))
     assert after - before == set()       # no throwaway dir left behind
+    # The never-answering stub was ended and reaped, not orphaned (the gap
+    # found with the pid 49899 orphan, plan 5.11).
+    stub_pid = pidfile.read_text().strip()
+    assert stub_pid.isdigit()
+    assert _process_row(stub_pid) == ""
     # retry with real Chrome: exactly one running browser
     monkeypatch.delenv("AYDER_BROWSER_EXECUTABLE")
     r = bt.browser_open(url=fixture_server + "/page.html")
@@ -48,6 +55,14 @@ def test_failed_start_cleanup_and_retry(fixture_server, tmp_path, monkeypatch,
     assert state.browser is not None and state.handle.poll() is None
     # The launch used this test's own folder, so the counts above are its.
     assert os.path.dirname(state.profile_dir) == str(own_tmpdir)
+
+
+def _process_row(pid):
+    """ps's row for pid: empty when no such process exists (a reaped
+    child is gone; an unreaped one shows as defunct)."""
+    import subprocess
+    return subprocess.run(["ps", "-p", pid, "-o", "pid=,stat=,command="],
+                          capture_output=True, text=True).stdout.strip()
 
 
 def _chrome_children():

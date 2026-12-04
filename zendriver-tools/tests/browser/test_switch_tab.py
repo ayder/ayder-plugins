@@ -7,6 +7,7 @@ import time
 import pytest
 
 import browser_tools as bt
+import zendriver_tools_state as state
 from ayder_cli.core.context import ProjectContext
 from ayder_cli.core.result import ToolError, ToolSuccess
 
@@ -145,6 +146,48 @@ def test_newest_after_a_popup_that_came_and_went_fails_at_once(
         'switch_tab "newest": tab t2, opened from t1, closed before the run '
         f"could switch to it. The open tabs: t1 {base}/tabs_signin.html "
         "(current).")
+
+
+def test_newest_waits_past_a_popup_that_closed_before_the_step_before_it(
+        fixture_server, tmp_path):
+    """Plan 5.11 R1: an earlier popup of the run came and went before the
+    step that opens the one asked for, so "newest" waits for that one
+    instead of failing at once on the old one."""
+    _open(fixture_server, -1)
+    out = _out(_run({"steps": [{"click": "#blink"},
+                               {"sleep": 2},
+                               {"click": "#sign-in"},
+                               {"switch_tab": "newest", "as": "popup"},
+                               {"eval": "document.title", "as": "title"}]},
+                    tmp_path))
+    assert out["vars"] == {"popup": "t3", "title": "Sign-in Popup 1"}
+
+
+def _tab_from_outside(base):
+    """A tab no tab opened, as one the user opens in the window: made
+    through CDP below the tools, since no tool opens a tab."""
+    async def work(ctx):
+        from zendriver import cdp
+        await state.browser.connection.send(
+            cdp.target.create_target(f"{base}/page.html"))
+    state.run_call(work, timeout_s=30, pin=False)
+
+
+def test_opener_from_a_tab_switched_into_by_id_goes_back(fixture_server,
+                                                          tmp_path):
+    """Plan 5.11 R2, spec §8.1: t2 was opened by no tab, so "opener" from
+    it returns to the tab the run was in before switching to it."""
+    base = _open(fixture_server)
+    _tab_from_outside(base)
+    assert [row.split(" | ")[0] for row in _ok(bt.browser_tabs())
+            .split("\n")[1:]] == ["* t1", "t2"]
+    out = _out(_run({"steps": [{"switch_tab": "t2"},
+                               {"eval": "location.pathname", "as": "there"},
+                               {"switch_tab": "opener", "as": "back"},
+                               {"eval": "document.title", "as": "title"}]},
+                    tmp_path))
+    assert out["vars"] == {"there": "/page.html", "back": "t1",
+                           "title": "Sign-in Opener"}
 
 
 def test_a_run_whose_popup_closed_does_not_say_it_ended_there(

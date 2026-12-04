@@ -161,8 +161,9 @@ class TabState:
 console_max_entries = CONSOLE_MAX_ENTRIES
 
 tabs = {}               # tab id ("t1", …) -> TabState, in opening order
-# Tabs that closed: id -> the target id of the tab that opened it, or None
-# (browser_run's switch_tab "newest" tells a popup that came and went).
+# Tabs that closed: id -> (the target id of the tab that opened it, or None;
+# time.monotonic() of the close). browser_run's switch_tab "newest" tells a
+# popup that came and went.
 closed = {}
 current_id = None       # the id of the tab every tool acts on
 _next_tab = 1           # ids are never reused within a browser's lifetime
@@ -239,7 +240,7 @@ def remove_tab(ts, by_itself=False):
     closed tab was not current or none remain."""
     global current_id
     tabs.pop(ts.id, None)
-    closed[ts.id] = ts.opener
+    closed[ts.id] = (ts.opener, time.monotonic())
     if current_id != ts.id:
         return None
     opener = next((t for t in tabs.values() if ts.opener is not None

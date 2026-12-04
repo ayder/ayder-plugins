@@ -162,7 +162,7 @@ Any step may add `as` (store its result under that name), `name` (quoted in erro
 
 **Tabs in a run.** A run acts on the current tab. A step that opens a tab (a popup, a `target="_blank"` link) leaves the run where it is; `switch_tab` moves it:
 - `"newest"` waits, within the step's `timeout_seconds`, for a tab the current tab opened since the run started or last switched, and switches to the newest such tab.
-- `"opener"` switches back to the tab the run came from: the tab that opened the one the run last switched into, or the tab the run started in.
+- `"opener"` switches back to the tab the run came from: the tab that opened the one the run last switched into; if no tab opened it (switched into by id), the tab the run was in before that switch; with no switch yet, the tab the run started in.
 - A tab id such as `"t3"` switches to that tab; `${…}` works there too.
 - A popup that closes itself on its last button hands the run back to the tab that opened it (see Tabs), so put `{"switch_tab": "opener"}` straight after the popup's last action: it switches back when the popup stays open, and does nothing harmful when it already closed.
 - When a run ends in another tab than it started in, the output says `[The run ended in tab t2; it started in t1.]`, and your next calls act on that tab.

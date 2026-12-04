@@ -952,11 +952,17 @@ class Runner:
         # switch_tab (D52): the tab the run started in, the tab it last
         # switched into, the highest tab number at the start or the last
         # switch ("newest" picks only above it), and tab ids by target, to
-        # name a closed opener.
+        # name a closed opener. came_from: for a tab switched into by
+        # "newest" or by id, the tab the run was in before (spec §8.1;
+        # "opener" returns there from a tab with no opener). The start
+        # times of the current step and of the one before it ("newest"
+        # counts only a popup that closed after the step before it began).
         start = state.acting()
         self.start_id = start.id if start is not None else None
         self.switched = None
+        self.came_from = {}
         self.mark = state._next_tab - 1
+        self.step_began = self.before_began = time.monotonic()
         self.known = {}
         self._remember()
         # The tab the run ended in, when not the one it started in.
@@ -1179,6 +1185,7 @@ class Runner:
 
     async def _step(self, step, path):
         action = next(k for k in step if k in ACTIONS)
+        self.before_began, self.step_began = self.step_began, time.monotonic()
         retries = step.get("retries", 0)
         delay = step.get("retry_delay_seconds", DEFAULT_RETRY_DELAY)
         attempt = 0
@@ -1325,12 +1332,15 @@ class Runner:
                      and int(t.id[1:]) > self.mark]
             if found:
                 return max(found, key=lambda t: int(t.id[1:]))
-            gone = [i for i, opener in state.closed.items()
+            gone = [i for i, (opener, when) in state.closed.items()
                     if opener is not None and opener == here.tab.target_id
-                    and int(i[1:]) > self.mark]
+                    and int(i[1:]) > self.mark
+                    and when >= self.before_began]
             if gone:
-                # A popup that came and went: waiting longer cannot help
-                # (phase 5 review L2).
+                # A popup that came and went during the step before: waiting
+                # longer cannot help (phase 5 review L2). One that closed
+                # earlier is passed over, as the popup asked for may still
+                # be coming (plan 5.11 R1).
                 last = max(gone, key=lambda i: int(i[1:]))
                 raise actions.ActionError(
                     f'switch_tab "newest": tab {last}, opened from {here.id}, '
@@ -1351,7 +1361,9 @@ class Runner:
 
     def _opener(self):
         """The tab the run came from: the opener of the tab it last
-        switched into, or the tab it started in."""
+        switched into; for a tab no tab opened, the tab the run was in
+        before it switched into it; with no switch, the tab it started
+        in."""
         base = self.switched
         if base is None:
             ts = state.tabs.get(self.start_id)
@@ -1361,13 +1373,18 @@ class Runner:
                     f"run started, is closed. {self._open_tabs()}")
             return ts
         if base.opener is None:
-            # The run came from no other tab: it is already where it came
-            # from, which counts as success (D52; phase 5 review L3).
-            if state.tabs.get(base.id) is base:
-                return base
-            raise actions.ActionError(
-                f'switch_tab "opener": tab {base.id}, where the run is, is '
-                f"closed. {self._open_tabs()}")
+            # No tab opened it: back to the tab the run was in before it
+            # switched into it (spec §8.1, plan 5.11 R2). With none, the run
+            # is already where it came from, which counts as success (D52;
+            # phase 5 review L3).
+            back = self.came_from.get(base.id, base)
+            if state.tabs.get(back.id) is not back:
+                where = ("where the run is" if back is base
+                         else f"which the run left for {base.id}")
+                raise actions.ActionError(
+                    f'switch_tab "opener": tab {back.id}, {where}, is '
+                    f"closed. {self._open_tabs()}")
+            return back
         ts = next((t for t in state.tabs.values()
                    if t.tab.target_id == base.opener), None)
         if ts is None:
@@ -1413,8 +1430,11 @@ class Runner:
                     f"switch_tab: tab {ts.id} closed before the run could "
                     f"switch to it. {self._open_tabs()}")
         state.waiting(None)
+        before = state.acting()
         state.make_current(ts)
         self._remember()
+        if target != "opener" and before is not None and before is not ts:
+            self.came_from[ts.id] = before
         self.switched = ts
         self.mark = state._next_tab - 1
         await zb.activate(ts)

@@ -35,6 +35,19 @@ def check_max_chars(m):
         raise ValidationError("max_chars must be an integer from 1 to 100000")
 
 
+def check_preview_chars(n):
+    if not isinstance(n, int) or isinstance(n, bool) or n < 0:
+        raise ValidationError(
+            "preview_chars must be an integer of 0 or more")
+
+
+def check_navigation_start(s):
+    if (not isinstance(s, (int, float)) or isinstance(s, bool)
+            or not s >= 0 or s != s or s == float("inf")):
+        raise ValidationError(
+            "navigation_start_seconds must be a number of 0 or more")
+
+
 def check_bool(b, name):
     if not isinstance(b, bool):
         raise ValidationError(f"{name} must be a boolean")

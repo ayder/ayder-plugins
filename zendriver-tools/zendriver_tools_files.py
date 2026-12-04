@@ -10,10 +10,12 @@ Base folders:
 - save_to: the session scratch directory; with in_project, the project root.
   Without a scratch directory, <root>/.ayder/browser/results.
 - spill: <scratch>/browser, or <root>/.ayder/browser/results.
-A path may not leave its base, symlinks resolved first, and an existing
-file is never overwritten.
+A path may not leave its base, symlinks resolved first. An existing file is
+replaced only with overwrite, by a temporary file renamed over it; a folder
+is never replaced.
 """
 import os
+import secrets
 from pathlib import Path
 
 RESULTS = (".ayder", "browser", "results")
@@ -59,13 +61,14 @@ def spill_dir(project_ctx):
     return _results_dir(project_ctx)
 
 
-def resolve_save_path(save_to, project_ctx, in_project=False):
-    """Check save_to and return the absolute path to create. Writes nothing.
+def resolve_save_path(save_to, project_ctx, in_project=False, overwrite=False):
+    """Check save_to and return the absolute path to write. Writes nothing.
 
     Raises SaveRefused for: no project context, an empty or non-string path,
     a path starting with ~, a path naming a folder, a path that leaves its
-    base folder (through .., an absolute path, or a symlink), and a path that
-    already exists."""
+    base folder (through .., an absolute path, or a symlink), and, without
+    overwrite, a path that already exists. With overwrite, an existing
+    regular file is accepted."""
     if project_ctx is None:
         raise SaveRefused(
             "save_to needs ayder's project context; it is only available "
@@ -88,9 +91,15 @@ def resolve_save_path(save_to, project_ctx, in_project=False):
             f"save_to {save_to!r} resolves outside {where} {real_base}")
     if real == real_base or real.is_dir():
         raise SaveRefused(f"save_to {save_to!r} names a folder, not a file")
+    if overwrite:
+        if os.path.lexists(real) and not real.is_file():
+            raise SaveRefused(
+                f"save_to {real} exists and is not a regular file")
+        return real
     if os.path.lexists(target) or os.path.lexists(real):
         raise SaveRefused(
-            f"save_to {real} already exists; files are never overwritten")
+            f"save_to {real} already exists; pass overwrite=true to replace "
+            "it, or choose another path")
     return real
 
 
@@ -101,6 +110,26 @@ def write_new(path, text):
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     return _create(path, text)
+
+
+def write_replace(path, text):
+    """Write `text` to `path`, replacing a file that is there: a temporary
+    file in the same folder, renamed over it, so a reader never sees a
+    partial file and a failure leaves the old one. Creates the parent
+    folders. Returns (characters, bytes). Raises OSError."""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.parent / f".{path.name}.{secrets.token_hex(6)}.tmp"
+    try:
+        result = _create(tmp, text)
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+    return result
 
 
 def _create(path, text):

@@ -10,7 +10,8 @@ from zendriver_tools_format import untrusted_line
 
 pytestmark = pytest.mark.browser
 
-NO_BROWSER = "No browser is running. Call browser_open first."
+NO_BROWSER_NOTICE = ("[No browser was running; started one with "
+                     "browser_open's defaults.]")
 
 
 def _js(expr):
@@ -55,12 +56,21 @@ def test_navigate_reclassifies_console_in_auto_mode(fixture_server):
     assert "first-script-marker" in str(bt.browser_console(clear=False))
 
 
-def test_navigate_without_browser_is_a_validation_error(fixture_server):
-    r = bt.browser_navigate(url=fixture_server + "/page.html")
-    assert isinstance(r, ToolError)
-    assert r.category == "validation"
-    assert str(r) == NO_BROWSER
-    assert state.browser is None                 # never starts a browser
+def test_navigate_without_browser_starts_one(fixture_server):
+    """Step 1.11b (spec §5, lifted 2026-12-04): with no browser running,
+    browser_navigate starts one with browser_open's defaults."""
+    url = fixture_server + "/page.html"
+    r = bt.browser_navigate(url=url)
+    assert isinstance(r, ToolSuccess), r
+    assert str(r).split("\n") == [
+        untrusted_line(url), NO_BROWSER_NOTICE,
+        f"t1 | {url} | Fixture Page"]
+    assert state.browser is not None
+    assert state.profile_kind == "throwaway"     # browser_open's defaults
+    assert state.headless_setting in (None, True)
+    # A second call navigates the running browser, with no notice.
+    r = bt.browser_navigate(url=url)
+    assert NO_BROWSER_NOTICE not in str(r)
 
 
 @pytest.mark.parametrize("bad", ["javascript:alert(1)", "file:///etc/passwd",

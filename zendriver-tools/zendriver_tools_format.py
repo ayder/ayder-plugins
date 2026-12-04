@@ -47,12 +47,13 @@ def format_eval(url: str, json_text: str, max_chars: int,
     return f"{header}\n{notice}\n{json_text[:max_chars]}"
 
 
-def format_saved(url: str, payload: str, path, chars: int, nbytes: int) -> str:
+def format_saved(url: str, payload: str, path, chars: int, nbytes: int,
+                 preview_chars: int = PREVIEW_CHARS) -> str:
     """A result written to a file (spec §3.1): the header, where it went and
-    its size, then a preview of its first PREVIEW_CHARS characters, with …
+    its size, then a preview of its first preview_chars characters, with …
     when there is more. max_chars does not apply."""
-    preview = payload[:PREVIEW_CHARS]
-    if len(payload) > PREVIEW_CHARS:
+    preview = payload[:preview_chars]
+    if len(payload) > preview_chars:
         preview += "…"
     return (f"{untrusted_line(url)}\n"
             f"Saved {chars} characters ({nbytes} bytes) to {path} "

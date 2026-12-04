@@ -97,6 +97,35 @@ def test_existing_file_is_refused_and_unchanged(ctx):
     assert f.read_text() == "old"
 
 
+def test_existing_file_names_overwrite(ctx):
+    (ctx.scratch_dir / "r.json").write_text("old")
+    with pytest.raises(zf.SaveRefused, match="overwrite=true"):
+        zf.resolve_save_path("r.json", ctx)
+
+
+def test_existing_file_with_overwrite_is_accepted(ctx):
+    f = ctx.scratch_dir / "r.json"
+    f.write_text("old")
+    p = zf.resolve_save_path("r.json", ctx, overwrite=True)
+    assert p == f.resolve()
+    assert f.read_text() == "old"            # resolving writes nothing
+
+
+def test_folder_is_refused_even_with_overwrite(ctx):
+    (ctx.scratch_dir / "dir").mkdir()
+    with pytest.raises(zf.SaveRefused, match="folder"):
+        zf.resolve_save_path("dir", ctx, overwrite=True)
+
+
+def test_overwrite_still_refuses_a_path_outside(ctx, tmp_path):
+    outside = tmp_path / "outside.json"
+    outside.write_text("keep")
+    os.symlink(outside, ctx.scratch_dir / "r.json")
+    with pytest.raises(zf.SaveRefused, match="outside"):
+        zf.resolve_save_path("r.json", ctx, overwrite=True)
+    assert outside.read_text() == "keep"
+
+
 def test_dangling_symlink_counts_as_existing(ctx, tmp_path):
     os.symlink(ctx.scratch_dir / "nowhere", ctx.scratch_dir / "r.json")
     with pytest.raises(zf.SaveRefused):
@@ -155,6 +184,33 @@ def test_write_new_does_not_follow_a_final_symlink(ctx, tmp_path):
     with pytest.raises(OSError):
         zf.write_new(p, "new")
     assert victim.read_text() == "keep"
+
+
+def test_write_replace_replaces_and_leaves_no_temporary_file(ctx):
+    f = ctx.scratch_dir / "r.json"
+    f.write_text("old and longer")
+    p = zf.resolve_save_path("r.json", ctx, overwrite=True)
+    assert zf.write_replace(p, '{"a":"ş"}') == (9, 10)
+    assert f.read_text(encoding="utf-8") == '{"a":"ş"}'
+    assert sorted(x.name for x in ctx.scratch_dir.iterdir()) == ["r.json"]
+
+
+def test_write_replace_creates_a_missing_file_and_parents(ctx):
+    p = zf.resolve_save_path("a/b/r.json", ctx, overwrite=True)
+    zf.write_replace(p, "x")
+    assert p.read_text() == "x"
+
+
+def test_write_replace_failure_keeps_the_old_file(ctx):
+    f = ctx.scratch_dir / "r.json"
+    f.write_text("old")
+    p = zf.resolve_save_path("r.json", ctx, overwrite=True)
+    f.unlink()
+    f.mkdir()                                 # a folder appeared at the path
+    with pytest.raises(OSError):
+        zf.write_replace(p, "new")
+    assert f.is_dir()
+    assert sorted(x.name for x in ctx.scratch_dir.iterdir()) == ["r.json"]
 
 
 # --- spill names ------------------------------------------------------------

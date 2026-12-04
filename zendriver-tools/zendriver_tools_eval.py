@@ -37,8 +37,6 @@ import re
 NO_VALUE = ("[The script's last statement has no value; end it with an "
             "expression to return one.]")
 
-DESCRIPTION_CHARS = 200
-
 # Names the evaluated script in stack traces; its frames are renumbered to
 # the agent's lines (the wrap's first line is not the agent's).
 SOURCE_URL = "browser_eval"
@@ -52,7 +50,6 @@ _FRAME = re.compile(re.escape(SOURCE_URL) + r":(\d+):(\d+)")
 SERIALISE = r"""async function () {
   'use strict';
   const v = await this;
-  const cut = (s) => s.length > %(n)d ? s.slice(0, %(n)d - 1) + '…' : s;
   const tag = (x) => {
     try { return Object.prototype.toString.call(x).slice(8, -1); }
     catch (e) { return 'Object'; } };
@@ -94,7 +91,7 @@ SERIALISE = r"""async function () {
     }
     return className(x);
   };
-  const described = (x) => ['text', JSON.stringify(cut(describe(x)))];
+  const described = (x) => ['text', JSON.stringify(describe(x))];
   if (v === undefined) return ['none', null];
   if (typeof v === 'function' || typeof v === 'symbol' || isNode(v))
     return described(v);
@@ -102,7 +99,7 @@ SERIALISE = r"""async function () {
   try { s = JSON.stringify(v); } catch (e) { return described(v); }
   if (s === undefined) return described(v);
   return ['json', s];
-}""" % {"n": DESCRIPTION_CHARS}
+}"""
 
 
 class EvalFailed(Exception):

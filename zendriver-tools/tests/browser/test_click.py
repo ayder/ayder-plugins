@@ -66,5 +66,38 @@ def test_click_without_navigation_returns_quickly(fixture_server):
     r = bt.browser_click(selector="#noop")
     elapsed = time.monotonic() - t0
     assert isinstance(r, ToolSuccess), r
-    assert elapsed < 1.5, elapsed
+    # navigation_start_seconds is 0.3 by default; 0.5 s is the margin (L5).
+    assert elapsed < 0.3 + 0.5, elapsed
     assert str(r).split("\n")[1] == f"t1 | {url} | Nav Page"
+
+
+def test_late_navigation_needs_a_longer_start_window(fixture_server):
+    """Step 1.11b: a handler that navigates after 600 ms is not waited for
+    with the default 0.3 s, and is followed with
+    navigation_start_seconds=1."""
+    url = fixture_server + "/nav.html"
+    second = fixture_server + "/nav_second.html"
+    assert isinstance(bt.browser_open(url=url), ToolSuccess)
+    r = bt.browser_click(selector="#late")
+    assert str(r).split("\n")[1] == f"t1 | {url} | Nav Page"
+    assert isinstance(bt.browser_navigate(url=url), ToolSuccess)
+    r = bt.browser_click(selector="#late", navigation_start_seconds=1)
+    assert str(r).split("\n")[1] == f"t1 | {second} | Nav Second", r
+    assert _js("window.__loaded") is True
+
+
+@pytest.mark.parametrize("bad", [-0.1, "1", True, None])
+def test_navigation_start_seconds_validation(fixture_server, bad):
+    assert isinstance(bt.browser_open(url=fixture_server + "/nav.html"),
+                      ToolSuccess)
+    for call in (lambda: bt.browser_click(selector="#noop",
+                                          navigation_start_seconds=bad),
+                 lambda: bt.browser_press(key="a",
+                                          navigation_start_seconds=bad),
+                 lambda: bt.browser_type(selector="#x", value="a",
+                                         navigation_start_seconds=bad),
+                 lambda: bt.browser_webmcp_call(
+                     name="x", navigation_start_seconds=bad)):
+        r = call()
+        assert isinstance(r, ToolError) and r.category == "validation"
+        assert "navigation_start_seconds" in str(r)

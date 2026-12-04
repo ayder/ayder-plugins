@@ -117,10 +117,11 @@ def test_top_level_values_json_cannot_hold_are_described(page, script, expected)
     assert json.loads(_ok(script)) == expected
 
 
-def test_descriptions_are_at_most_200_characters(page):
-    long_fn = "(function " + "f" * 300 + "() {})"
-    text = json.loads(_ok(long_fn))
-    assert len(text) <= 200 and text.startswith("function fff")
+def test_long_descriptions_come_back_whole(page):
+    """Step 1.11b: no 200-character cut; max_chars, spill and save_to
+    bound the whole output."""
+    long_fn = "(function " + "f" * 300 + "(a, b) {})"
+    assert json.loads(_ok(long_fn)) == "function " + "f" * 300 + "(a, b)"
 
 
 def test_nested_values_are_serialised_as_json_stringify_does(page):

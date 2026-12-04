@@ -169,13 +169,15 @@ async def navigate_and_wait(tab, url, deadline):
 
 
 # How long an action's main frame has to start a navigation (spec §5.2).
-NAVIGATION_START_WINDOW = 1.0
+NAVIGATION_START_SECONDS = 0.3
 
 
-async def wait_after_action(tab, deadline, action):
+async def wait_after_action(tab, deadline, action,
+                            start_window=NAVIGATION_START_SECONDS):
     """Run `action` (a coroutine function) with a navigation observer armed
-    before it. If the main frame starts a navigation within
-    NAVIGATION_START_WINDOW seconds, wait for it, bounded by the deadline: a
+    before it. If the main frame starts a navigation during the action or
+    within `start_window` seconds after it (the tools'
+    navigation_start_seconds), wait for it, bounded by the deadline: a
     cross-document navigation until the new document's load, a
     same-document one until navigatedWithinDocument, and one that stops
     without a new document (a download, a 204) until frameStoppedLoading.
@@ -203,7 +205,7 @@ async def wait_after_action(tab, deadline, action):
         tab.add_handler(k, on_event)
     try:
         result = await action()
-        start_by = min(deadline, time.monotonic() + NAVIGATION_START_WINDOW)
+        start_by = min(deadline, time.monotonic() + start_window)
         started = False
         new_loader = None
         pos = 0

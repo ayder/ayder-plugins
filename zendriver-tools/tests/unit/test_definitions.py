@@ -20,18 +20,24 @@ SUPPORTED_PARAMS = {
     "browser_open": {"url", "profile", "headless", "console", "webmcp",
                      "device", "timeout_seconds"},
     "browser_navigate": {"url", "timeout_seconds"},
-    "browser_read": {"selector", "max_chars", "timeout_seconds", "save_to"},
-    "browser_click": {"selector", "timeout_seconds"},
-    "browser_type": {"selector", "value", "timeout_seconds", "submit"},
+    "browser_read": {"selector", "max_chars", "timeout_seconds", "save_to",
+                     "overwrite", "preview_chars"},
+    "browser_click": {"selector", "timeout_seconds",
+                      "navigation_start_seconds"},
+    "browser_type": {"selector", "value", "timeout_seconds", "submit",
+                     "navigation_start_seconds"},
     "browser_press": {"key", "selector", "modifiers", "commands",
-                      "timeout_seconds"},
+                      "timeout_seconds", "navigation_start_seconds"},
     "browser_eval": {"script", "max_chars", "timeout_seconds", "save_to",
-                     "save_in_project"},
+                     "save_in_project", "overwrite", "preview_chars"},
     "browser_console": {"clear", "capture"},
     "browser_close": set(),
-    "browser_webmcp_list": {"max_chars", "timeout_seconds", "save_to"},
+    "browser_webmcp_list": {"max_chars", "timeout_seconds", "save_to",
+                            "overwrite", "preview_chars"},
     "browser_webmcp_call": {"name", "arguments", "frame_id", "max_chars",
-                            "timeout_seconds", "save_to", "save_in_project"},
+                            "timeout_seconds", "save_to", "save_in_project",
+                            "overwrite", "preview_chars",
+                            "navigation_start_seconds"},
 }
 
 REQUIRED = {
@@ -109,3 +115,21 @@ def test_save_parameters_schema():
     for name in ("browser_eval", "browser_webmcp_call"):
         p = defs[name].parameters["properties"]["save_in_project"]
         assert p["type"] == "boolean" and p["default"] is False
+
+
+def test_lifted_limit_parameters_schema():
+    """Step 1.11b: today's values are the defaults the agent can change."""
+    defs = {td.name: td for td in bd.TOOL_DEFINITIONS}
+    for name in ("browser_read", "browser_eval", "browser_webmcp_list",
+                 "browser_webmcp_call"):
+        props = defs[name].parameters["properties"]
+        o = props["overwrite"]
+        assert o["type"] == "boolean" and o["default"] is False, name
+        pc = props["preview_chars"]
+        assert pc["type"] == "integer" and pc["minimum"] == 0, name
+        assert pc["default"] == 500 and "maximum" not in pc, name
+    for name in ("browser_click", "browser_press", "browser_type",
+                 "browser_webmcp_call"):
+        n = defs[name].parameters["properties"]["navigation_start_seconds"]
+        assert n["type"] == "number" and n["minimum"] == 0, name
+        assert n["default"] == 0.3 and "maximum" not in n, name

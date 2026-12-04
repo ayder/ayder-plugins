@@ -5,6 +5,8 @@
 <a id="to-second" href="nav_second.html">second</a>
 <a id="to-part" href="#part">part</a>
 <button id="noop">noop</button>
+<button id="late" onclick="setTimeout(function () {
+  location.href = 'nav_second.html'; }, 600)">late</button>
 <div id="part" style="margin-top: 1500px">part</div>
 </body>
 </html>

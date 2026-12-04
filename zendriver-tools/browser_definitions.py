@@ -40,8 +40,9 @@ _SAVE_TO_SCRATCH = {
     "description": "Write the result to this new file instead of returning "
                    "it, for results you keep or that are large: a relative "
                    "path inside the session scratch directory, such as "
-                   "bim/products.json. Never overwrites. Returns the path, the "
-                   "size and a short preview. The file holds untrusted page "
+                   "bim/products.json. An existing file is refused unless "
+                   "overwrite is true. Returns the path, the size and a "
+                   "preview of preview_chars characters. The file holds untrusted page "
                    "data; read it with the file tools, and copy it into the "
                    "project with them if needed.",
 }
@@ -51,14 +52,42 @@ _SAVE_TO = {
                    "it, for results you keep or that are large: a relative "
                    "path inside the session scratch directory, or inside the "
                    "project with save_in_project, such as bim/products.json. "
-                   "Never overwrites. Returns the path, the size and a short "
-                   "preview. The file holds untrusted page data.",
+                   "An existing file is refused unless overwrite is true. "
+                   "Returns the path, the size and a preview of "
+                   "preview_chars characters. The file holds untrusted page "
+                   "data.",
 }
 _SAVE_IN_PROJECT = {
     "type": "boolean",
     "description": "Resolve save_to inside the project root instead of the "
                    "session scratch directory (default false).",
     "default": False,
+}
+_OVERWRITE = {
+    "type": "boolean",
+    "description": "Replace the file at save_to if one exists (default "
+                   "false: an existing file is refused). A folder is never "
+                   "replaced.",
+    "default": False,
+}
+_PREVIEW_CHARS = {
+    "type": "integer",
+    "description": "With save_to, how many characters of the result to "
+                   "show as a preview (default 500, 0 for none, no upper "
+                   "limit).",
+    "minimum": 0,
+    "default": 500,
+}
+_NAVIGATION_START = {
+    "type": "number",
+    "description": "Seconds to watch for a navigation the action starts; "
+                   "one that starts in time is waited for until its page "
+                   "loads (default 0.3). A navigation that starts later is "
+                   "missed and cannot be detected: if the page changes "
+                   "after the tool returned, call it again with a larger "
+                   "value, such as 1 or 2.",
+    "minimum": 0,
+    "default": 0.3,
 }
 
 
@@ -137,12 +166,13 @@ TOOL_DEFINITIONS: Tuple[ToolDefinition, ...] = (
     ToolDefinition(
         name="browser_navigate",
         description=(
-            "Move the current tab of the running browser to a URL and wait "
-            "for the page to load. A URL that differs only by its #fragment "
-            "returns as soon as the tab is there. Console capture in auto "
-            "mode follows the new URL, as with browser_open. Returns the tab "
-            "id, final URL and title. Never starts a browser: call "
-            "browser_open first, which also sets the browser's options."
+            "Move the current tab to a URL and wait for the page to load. "
+            "A URL that differs only by its #fragment returns as soon as the "
+            "tab is there. Console capture in auto mode follows the new URL, "
+            "as with browser_open. Returns the tab id, final URL and title. "
+            "With no browser running, starts one with browser_open's "
+            "defaults and says so; call browser_open instead to choose the "
+            "profile, headless, console, webmcp or device."
         ),
         parameters=_params(
             {
@@ -171,6 +201,8 @@ TOOL_DEFINITIONS: Tuple[ToolDefinition, ...] = (
                 "max_chars": _MAX_CHARS,
                 "timeout_seconds": _TIMEOUT,
                 "save_to": _SAVE_TO_SCRATCH,
+                "overwrite": _OVERWRITE,
+                "preview_chars": _PREVIEW_CHARS,
             },
             [],
         ),
@@ -192,6 +224,7 @@ TOOL_DEFINITIONS: Tuple[ToolDefinition, ...] = (
                 "selector": {"type": "string",
                              "description": "CSS selector of the element to click."},
                 "timeout_seconds": _TIMEOUT,
+                "navigation_start_seconds": _NAVIGATION_START,
             },
             ["selector"],
         ),
@@ -225,6 +258,7 @@ TOOL_DEFINITIONS: Tuple[ToolDefinition, ...] = (
                                           "(default false). Submits a form.",
                            "default": False},
                 "timeout_seconds": _TIMEOUT,
+                "navigation_start_seconds": _NAVIGATION_START,
             },
             ["selector", "value"],
         ),
@@ -285,6 +319,7 @@ TOOL_DEFINITIONS: Tuple[ToolDefinition, ...] = (
                                             "for this key; [] runs none. "
                                             "Passed to Chrome unchecked."},
                 "timeout_seconds": _TIMEOUT,
+                "navigation_start_seconds": _NAVIGATION_START,
             },
             ["key"],
         ),
@@ -317,6 +352,8 @@ TOOL_DEFINITIONS: Tuple[ToolDefinition, ...] = (
                 "timeout_seconds": _TIMEOUT,
                 "save_to": _SAVE_TO,
                 "save_in_project": _SAVE_IN_PROJECT,
+                "overwrite": _OVERWRITE,
+                "preview_chars": _PREVIEW_CHARS,
             },
             ["script"],
         ),
@@ -381,6 +418,8 @@ TOOL_DEFINITIONS: Tuple[ToolDefinition, ...] = (
                 "max_chars": _MAX_CHARS,
                 "timeout_seconds": _TIMEOUT,
                 "save_to": _SAVE_TO_SCRATCH,
+                "overwrite": _OVERWRITE,
+                "preview_chars": _PREVIEW_CHARS,
             },
             [],
         ),
@@ -421,6 +460,9 @@ TOOL_DEFINITIONS: Tuple[ToolDefinition, ...] = (
                                             "frame's tool wins."},
                 "max_chars": _MAX_CHARS,
                 "timeout_seconds": _TIMEOUT,
+                "navigation_start_seconds": _NAVIGATION_START,
+                "overwrite": _OVERWRITE,
+                "preview_chars": _PREVIEW_CHARS,
                 "save_to": _SAVE_TO,
                 "save_in_project": _SAVE_IN_PROJECT,
             },

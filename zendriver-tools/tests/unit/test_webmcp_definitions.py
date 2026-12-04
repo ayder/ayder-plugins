@@ -23,12 +23,15 @@ def test_webmcp_permissions_and_safe_mode():
 def test_webmcp_params_and_ranges():
     d = _defs()
     lp = d["browser_webmcp_list"].parameters["properties"]
-    assert set(lp) == {"max_chars", "timeout_seconds", "save_to"}
+    assert set(lp) == {"max_chars", "timeout_seconds", "save_to",
+                       "overwrite", "preview_chars"}
     assert lp["max_chars"]["minimum"] == 1 and lp["max_chars"]["maximum"] == 100000
     assert lp["timeout_seconds"]["minimum"] == 1 and lp["timeout_seconds"]["maximum"] == 120
     cp = d["browser_webmcp_call"].parameters["properties"]
     assert set(cp) == {"name", "arguments", "frame_id", "max_chars",
-                       "timeout_seconds", "save_to", "save_in_project"}
+                       "timeout_seconds", "save_to", "save_in_project",
+                       "overwrite", "preview_chars",
+                       "navigation_start_seconds"}
     assert d["browser_webmcp_call"].parameters["required"] == ["name"]
 
 

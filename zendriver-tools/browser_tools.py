@@ -45,18 +45,22 @@ def _err(exc):
 _INVALID = (v.ValidationError, zf.SaveRefused)
 
 
-def _save_path(save_to, project_ctx, save_in_project=False):
+def _save_path(save_to, project_ctx, save_in_project=False, overwrite=False,
+               preview_chars=500):
     """Resolve save_to before the browser works (spec §3.1, H5): a refused
     path raises zf.SaveRefused and nothing runs. None without save_to."""
     if save_in_project is not False:
         v.check_bool(save_in_project, "save_in_project")
+    v.check_bool(overwrite, "overwrite")
+    v.check_preview_chars(preview_chars)
     if save_to is None:
         return None
-    return zf.resolve_save_path(save_to, project_ctx, save_in_project)
+    return zf.resolve_save_path(save_to, project_ctx, save_in_project,
+                                overwrite)
 
 
 def _deliver(fmt, url, payload, max_chars, save_path, project_ctx, tool,
-             note=None):
+             note=None, overwrite=False, preview_chars=500):
     """The tool's output for a payload: written to save_path when given,
     otherwise fmt (format_eval or format_read) under max_chars. A payload
     over max_chars is first spilled whole to a new file named in the notice
@@ -75,11 +79,13 @@ def _deliver(fmt, url, payload, max_chars, save_path, project_ctx, tool,
             return fmt(url, payload, max_chars, note=note, spill_error=err)
         return fmt(url, payload, max_chars, note=note, spill=spill)
     try:
-        chars, nbytes = zf.write_new(save_path, payload)
+        write = zf.write_replace if overwrite else zf.write_new
+        chars, nbytes = write(save_path, payload)
     except OSError as e:
         note = f"[Not saved to {save_path}: {e.strerror or e}.]"
         return fmt(url, payload, max_chars, note=note)
-    return format_saved(url, payload, save_path, chars, nbytes)
+    return format_saved(url, payload, save_path, chars, nbytes,
+                        preview_chars)
 
 
 def _missing_driver(exc):
@@ -130,16 +136,31 @@ def browser_open(url, profile=None, headless=None, console=None, webmcp=None,
         f"{untrusted_line(final_url)}\nt1 | {final_url} | {title} | {kind}")
 
 
+STARTED_NOTICE = ("[No browser was running; started one with "
+                  "browser_open's defaults.]")
+
+
 def browser_navigate(url=None, timeout_seconds=30):
     """Move the running browser's current tab to url and wait for its load,
-    exactly as browser_open does on a running browser (spec §5, F3). Never
-    starts a browser."""
+    exactly as browser_open does on a running browser (spec §5, F3). With
+    no browser running, start one with browser_open's defaults (the same
+    launch path) and say so."""
     try:
         v.check_url(url)
         v.check_timeout(timeout_seconds)
-        v.require_browser(state.browser is not None)
     except v.ValidationError as e:
         return _err(e)
+    if state.browser is None:
+        try:
+            final_url, title, _kind = state.run_call(
+                functools.partial(zb.open_work, url=url, profile=None,
+                                  headless=None),
+                timeout_s=timeout_seconds, startup=True,
+                cleanup=process.cleanup_launch)
+        except Exception as e:
+            return _map_error(e)
+        return ToolSuccess(f"{untrusted_line(final_url)}\n{STARTED_NOTICE}\n"
+                           f"{state.current_tab_id()} | {final_url} | {title}")
     try:
         final_url, title, _kind = state.run_call(
             functools.partial(zb.navigate_work, url=url),
@@ -150,7 +171,8 @@ def browser_navigate(url=None, timeout_seconds=30):
 
 
 def browser_read(selector=None, max_chars=20000, timeout_seconds=30,
-                 save_to=None, project_ctx=None):
+                 save_to=None, overwrite=False, preview_chars=500,
+                 project_ctx=None):
     try:
         v.check_timeout(timeout_seconds)
         v.check_max_chars(max_chars)
@@ -158,7 +180,8 @@ def browser_read(selector=None, max_chars=20000, timeout_seconds=30,
             v.require_str(selector, "selector")
         v.require_browser(state.browser is not None)
         # Read permission: the scratch directory only (U3).
-        save_path = _save_path(save_to, project_ctx)
+        save_path = _save_path(save_to, project_ctx, overwrite=overwrite,
+                               preview_chars=preview_chars)
     except _INVALID as e:
         return _err(e)
     import json
@@ -193,13 +216,17 @@ def browser_read(selector=None, max_chars=20000, timeout_seconds=30,
     except Exception as e:
         return _map_error(e)
     return ToolSuccess(_deliver(format_read, url, text, max_chars, save_path,
-                                project_ctx, "browser_read"))
+                                project_ctx, "browser_read",
+                                overwrite=overwrite,
+                                preview_chars=preview_chars))
 
 
-def browser_click(selector=None, timeout_seconds=30):
+def browser_click(selector=None, timeout_seconds=30,
+                  navigation_start_seconds=0.3):
     try:
         v.require_str(selector, "selector")
         v.check_timeout(timeout_seconds)
+        v.check_navigation_start(navigation_start_seconds)
         v.require_browser(state.browser is not None)
     except v.ValidationError as e:
         return _err(e)
@@ -222,7 +249,8 @@ def browser_click(selector=None, timeout_seconds=30):
                 await asyncio.sleep(0.1)
 
         # A click that starts a navigation returns the new page (spec §5.2).
-        await zb.wait_after_action(state.tab, ctx.deadline, click)
+        await zb.wait_after_action(state.tab, ctx.deadline, click,
+                                   navigation_start_seconds)
         url = await state.tab.evaluate("location.href")
         title = await state.tab.evaluate("document.title")
         return url, title
@@ -234,12 +262,14 @@ def browser_click(selector=None, timeout_seconds=30):
     return ToolSuccess(page_line(url, title))
 
 
-def browser_type(selector=None, value=None, timeout_seconds=30, submit=False):
+def browser_type(selector=None, value=None, timeout_seconds=30, submit=False,
+                 navigation_start_seconds=0.3):
     try:
         v.require_str(selector, "selector")
         if not isinstance(value, str):
             raise v.ValidationError("value is required and must be a string")
         v.check_bool(submit, "submit")
+        v.check_navigation_start(navigation_start_seconds)
         v.check_timeout(timeout_seconds)
         v.require_browser(state.browser is not None)
     except v.ValidationError as e:
@@ -325,7 +355,8 @@ def browser_type(selector=None, value=None, timeout_seconds=30, submit=False):
         async def press():
             await zkeys.dispatch(state.tab, cdp, enter)
 
-        await zb.wait_after_action(state.tab, ctx.deadline, press)
+        await zb.wait_after_action(state.tab, ctx.deadline, press,
+                                   navigation_start_seconds)
         page[0] = (await state.tab.evaluate("location.href"),
                    await state.tab.evaluate("document.title"))
         return "ok", result.get("len", 0)
@@ -360,7 +391,7 @@ def browser_type(selector=None, value=None, timeout_seconds=30, submit=False):
 
 
 def browser_press(key=None, selector=None, modifiers=None, commands=None,
-                  timeout_seconds=30):
+                  timeout_seconds=30, navigation_start_seconds=0.3):
     """Send one real key through Chrome (spec §8.3, F8, D38). With a
     selector, the first visible match is focused (never clicked) first;
     without one, the key goes to the element that has focus. The key down
@@ -370,6 +401,7 @@ def browser_press(key=None, selector=None, modifiers=None, commands=None,
         k = zkeys.resolve_key(key)
         mask = zkeys.modifier_mask(modifiers)
         commands = zkeys.check_commands(commands)
+        v.check_navigation_start(navigation_start_seconds)
         if selector is not None:
             v.require_str(selector, "selector")
         v.check_timeout(timeout_seconds)
@@ -407,7 +439,8 @@ def browser_press(key=None, selector=None, modifiers=None, commands=None,
         async def press():
             await zkeys.dispatch(state.tab, cdp, k, mask, commands)
 
-        await zb.wait_after_action(state.tab, ctx.deadline, press)
+        await zb.wait_after_action(state.tab, ctx.deadline, press,
+                                   navigation_start_seconds)
         return (await state.tab.evaluate("location.href"),
                 await state.tab.evaluate("document.title"))
 
@@ -419,13 +452,15 @@ def browser_press(key=None, selector=None, modifiers=None, commands=None,
 
 
 def browser_eval(script=None, max_chars=20000, timeout_seconds=30,
-                 save_to=None, save_in_project=False, project_ctx=None):
+                 save_to=None, save_in_project=False, overwrite=False,
+                 preview_chars=500, project_ctx=None):
     try:
         v.require_str(script, "script")
         v.check_timeout(timeout_seconds)
         v.check_max_chars(max_chars)
         v.require_browser(state.browser is not None)
-        save_path = _save_path(save_to, project_ctx, save_in_project)
+        save_path = _save_path(save_to, project_ctx, save_in_project,
+                               overwrite, preview_chars)
     except _INVALID as e:
         return _err(e)
     from zendriver.core.connection import ProtocolException
@@ -450,7 +485,8 @@ def browser_eval(script=None, max_chars=20000, timeout_seconds=30,
         return _map_error(e)
     return ToolSuccess(_deliver(format_eval, url, json_text, max_chars,
                                 save_path, project_ctx, "browser_eval",
-                                note=notice))
+                                note=notice, overwrite=overwrite,
+                                preview_chars=preview_chars))
 
 
 async def _current_url(ctx):
@@ -544,13 +580,14 @@ def _webmcp_tool_json(t, fid, frame, origin):
 
 
 def browser_webmcp_list(max_chars=20000, timeout_seconds=30, save_to=None,
-                        project_ctx=None):
+                        overwrite=False, preview_chars=500, project_ctx=None):
     try:
         v.check_max_chars(max_chars)
         v.check_timeout(timeout_seconds)
         v.require_browser(state.browser is not None)
         # Read permission: the scratch directory only (U3).
-        save_path = _save_path(save_to, project_ctx)
+        save_path = _save_path(save_to, project_ctx, overwrite=overwrite,
+                               preview_chars=preview_chars)
     except _INVALID as e:
         return _err(e)
     if state.webmcp_setting is False:
@@ -596,7 +633,8 @@ def browser_webmcp_list(max_chars=20000, timeout_seconds=30, save_to=None,
                            + "\nNo WebMCP tools are registered on this page.")
     return ToolSuccess(_deliver(
         format_eval, url, json.dumps(tools, ensure_ascii=False), max_chars,
-        save_path, project_ctx, "browser_webmcp_list"))
+        save_path, project_ctx, "browser_webmcp_list", overwrite=overwrite,
+        preview_chars=preview_chars))
 
 
 def _webmcp_error_message(ev):
@@ -610,7 +648,8 @@ def _webmcp_error_message(ev):
 
 def browser_webmcp_call(name, arguments=None, frame_id=None, max_chars=20000,
                         timeout_seconds=30, save_to=None, save_in_project=False,
-                        project_ctx=None):
+                        overwrite=False, preview_chars=500,
+                        navigation_start_seconds=0.3, project_ctx=None):
     if arguments is None:
         arguments = {}
     try:
@@ -621,8 +660,10 @@ def browser_webmcp_call(name, arguments=None, frame_id=None, max_chars=20000,
             raise v.ValidationError("frame_id must be a string")
         v.check_max_chars(max_chars)
         v.check_timeout(timeout_seconds)
+        v.check_navigation_start(navigation_start_seconds)
         v.require_browser(state.browser is not None)
-        save_path = _save_path(save_to, project_ctx, save_in_project)
+        save_path = _save_path(save_to, project_ctx, save_in_project,
+                               overwrite, preview_chars)
     except _INVALID as e:
         return _err(e)
     if state.webmcp_setting is False:
@@ -665,24 +706,33 @@ def browser_webmcp_call(name, arguments=None, frame_id=None, max_chars=20000,
             else:
                 return ("notfound", None)
         zwebmcp.register_parser()
-        try:
-            resp = await state.tab.send(
-                zwebmcp.invoke_tool(fid, name, arguments))
-        except Exception as e:
-            if "Tool not found" in str(e):
-                return ("notfound", None)
-            raise
-        invocation_id = resp["invocationId"]
-        try:
-            ev = await zb.wait_webmcp_response(invocation_id, ctx.deadline, name)
-        except BaseException:
-            import asyncio
+
+        async def call():
             try:
-                await asyncio.shield(
-                    state.tab.send(zwebmcp.cancel_invocation(invocation_id)))
-            except Exception:
-                pass
-            raise
+                resp = await state.tab.send(
+                    zwebmcp.invoke_tool(fid, name, arguments))
+            except Exception as e:
+                if "Tool not found" in str(e):
+                    return None
+                raise
+            invocation_id = resp["invocationId"]
+            try:
+                return await zb.wait_webmcp_response(
+                    invocation_id, ctx.deadline, name)
+            except BaseException:
+                import asyncio
+                try:
+                    await asyncio.shield(state.tab.send(
+                        zwebmcp.cancel_invocation(invocation_id)))
+                except Exception:
+                    pass
+                raise
+
+        # A tool that navigates the page returns the new page (spec §5.2).
+        ev = await zb.wait_after_action(state.tab, ctx.deadline, call,
+                                        navigation_start_seconds)
+        if ev is None:
+            return ("notfound", None)
         url = await state.tab.evaluate("location.href")
         return ("responded", ev, url)
 
@@ -709,7 +759,8 @@ def browser_webmcp_call(name, arguments=None, frame_id=None, max_chars=20000,
     if ev.status == "Completed":
         return ToolSuccess(_deliver(
             format_eval, url, json.dumps(ev.output, ensure_ascii=False),
-            max_chars, save_path, project_ctx, "browser_webmcp_call"))
+            max_chars, save_path, project_ctx, "browser_webmcp_call",
+            overwrite=overwrite, preview_chars=preview_chars))
     if ev.status == "Error":
         return ToolError(
             f"WebMCP tool '{name}' failed: {_webmcp_error_message(ev)}",

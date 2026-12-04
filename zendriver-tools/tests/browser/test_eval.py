@@ -35,7 +35,7 @@ def test_eval_title_promise_rejection_counter(fixture_server):
 
 def test_eval_non_json_is_described(fixture_server):
     # U1 (spec rev 2 §7): a top-level value JSON cannot hold returns a
-    # descriptive string of at most 200 characters instead of an error.
+    # descriptive string instead of an error.
     url = fixture_server + "/page.html"
     assert isinstance(bt.browser_open(url=url), ToolSuccess)
     r = bt.browser_eval(script="() => 1")

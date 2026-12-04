@@ -333,3 +333,46 @@ def test_spill_that_cannot_be_written(fixture_server, pctx):
         "The full result could not be saved: Permission denied.]")
     assert lines[2] == '"' + "x" * 9
     assert _spills(pctx) == []
+
+
+# --- step 1.11b: overwrite and preview_chars ---------------------------------
+
+def test_overwrite_replaces_an_existing_file(fixture_server, pctx):
+    url = fixture_server + "/page.html"
+    assert isinstance(bt.browser_open(url=url), ToolSuccess)
+    f = pctx.scratch_dir / "r.json"
+    f.write_text("old")
+    r = bt.browser_eval(script="({a: 1})", save_to="r.json", project_ctx=pctx)
+    assert isinstance(r, ToolError) and r.category == "validation"
+    assert "overwrite=true" in str(r) and f.read_text() == "old"
+    r = bt.browser_eval(script="({a: 1})", save_to="r.json", overwrite=True,
+                        project_ctx=pctx)
+    _check_saved(r, url, f.resolve(), '{"a":1}')
+    (pctx.scratch_dir / "d").mkdir()
+    r = bt.browser_read(save_to="d", overwrite=True, project_ctx=pctx)
+    assert isinstance(r, ToolError) and "folder" in str(r)
+    r = bt.browser_read(save_to="x", overwrite="yes", project_ctx=pctx)
+    assert isinstance(r, ToolError) and r.category == "validation"
+
+
+@pytest.mark.parametrize("n", [0, 10, 5000])
+def test_preview_chars_sets_the_preview(fixture_server, pctx, n):
+    assert isinstance(bt.browser_open(url=fixture_server + "/page.html"),
+                      ToolSuccess)
+    payload = json.dumps("y" * 2000)
+    r = bt.browser_eval(script="'y'.repeat(2000)", save_to=f"p{n}.json",
+                        preview_chars=n, project_ctx=pctx)
+    assert isinstance(r, ToolSuccess), r
+    preview = str(r).split("\n", 2)[2]
+    assert preview.startswith(payload[:n])
+    assert payload[:n + 1] not in preview or n >= len(payload)
+
+
+@pytest.mark.parametrize("bad", [-1, 1.5, True, "5"])
+def test_preview_chars_validation(fixture_server, pctx, bad):
+    assert isinstance(bt.browser_open(url=fixture_server + "/page.html"),
+                      ToolSuccess)
+    r = bt.browser_eval(script="1", save_to="v.json", preview_chars=bad,
+                        project_ctx=pctx)
+    assert isinstance(r, ToolError) and r.category == "validation"
+    assert "preview_chars" in str(r)

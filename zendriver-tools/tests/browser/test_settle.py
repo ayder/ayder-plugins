@@ -92,6 +92,43 @@ def test_settle_right_after_open_loads_the_first_screen_too(open_page):
     assert _lines(r) == [untrusted_line(url), "0"]
 
 
+# -- settle as a string, as ayder passes a model's value (phase 5, 5.5) ------
+
+@pytest.mark.browser
+@pytest.mark.parametrize("tool", ["read", "eval"])
+@pytest.mark.parametrize("given", ["true", " TRUE "])
+def test_settle_given_as_the_string_true_settles(open_page, tool, given):
+    url = open_page("settle_lazy.html")
+    if tool == "read":
+        r = bt.browser_read(settle=given)
+        assert isinstance(r, ToolSuccess), r
+    else:
+        r = bt.browser_eval(script="1", settle=given)
+        assert _lines(r) == [untrusted_line(url), "1"]
+    assert _eval(EMPTY_SRC)[0] == ["0"]     # every lazy image got its src
+
+
+@pytest.mark.browser
+@pytest.mark.parametrize("tool", ["read", "eval"])
+def test_settle_given_as_a_json_object_string_is_read(open_page, tool):
+    open_page("settle_infinite.html")
+    given = '{"max_scrolls": 2, "idle_ms": 100}'
+    if tool == "read":
+        lines, _ = _read(settle=given)
+    else:
+        lines, _ = _eval("window.__batches", settle=given)
+    assert lines[0] == scrolls_notice(2)
+
+
+@pytest.mark.browser
+def test_settle_given_as_the_string_false_does_not_settle(open_page):
+    open_page("settle_lazy.html")
+    _eval("window.__scrolled = 0; addEventListener('scroll', "
+          "() => window.__scrolled++)")
+    assert isinstance(bt.browser_read(settle="false"), ToolSuccess)
+    assert _eval("window.__scrolled", settle=" False ")[0] == ["0"]
+
+
 @pytest.mark.browser
 def test_settle_false_is_today(open_page):
     """The output is unchanged (on a page that does not change by itself),
@@ -422,10 +459,16 @@ def test_an_image_that_never_loads(open_page):
 # -- refusals (before any browser work; no browser needed) -------------------
 
 @pytest.mark.parametrize("value, message", [
-    ("true", "settle must be true, false or an object with any of: "
-             "max_scrolls, idle_ms, max_wait_per_scroll_seconds, "
-             "image_wait_seconds, selector"),
+    ("yes", "settle must be true, false or an object with any of: "
+            "max_scrolls, idle_ms, max_wait_per_scroll_seconds, "
+            "image_wait_seconds, selector; got the string \"yes\""),
+    ("{max_scrolls: 2}", "settle must be true, false or an object with any "
+                         "of: max_scrolls, idle_ms, "
+                         "max_wait_per_scroll_seconds, image_wait_seconds, "
+                         "selector; got the string \"{max_scrolls: 2}\""),
+    ("[]", "settle must be true, false or an object"),
     ([], "settle must be true, false or an object"),
+    ('{"scrolls": 5}', "unknown settle option 'scrolls'; settle must be"),
     ({"scrolls": 5}, "unknown settle option 'scrolls'; settle must be"),
     ({"max_scrolls": 2.5}, "settle.max_scrolls must be an integer of 0 or "
                            "more (default 30, no upper limit)"),

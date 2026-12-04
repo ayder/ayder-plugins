@@ -81,15 +81,49 @@ def _number(value, name):
     return value
 
 
+def _got(value):
+    """What a refusal says it got, as in `got the string "yes"`."""
+    if isinstance(value, str):
+        shown = value if len(value) <= 60 else value[:57] + "..."
+        return f"got the string {json.dumps(shown)}"
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return f"got the number {value!r}"
+    if isinstance(value, list):
+        return "got a list"
+    return f"got {type(value).__name__}"
+
+
+def _from_string(value):
+    """A model's settle may reach the tool as a string (phase 5, 5.5):
+    ayder turns "true" into True only for a parameter typed boolean, and
+    settle is boolean or object. "true" and "false" (any case, spaces
+    around ignored) and a JSON object string are read as what they say."""
+    text = value.strip()
+    if text.lower() == "true":
+        return True
+    if text.lower() == "false":
+        return False
+    if text.startswith("{"):
+        try:
+            parsed = json.loads(text)
+        except ValueError:
+            parsed = None
+        if isinstance(parsed, dict):
+            return parsed
+    raise v.ValidationError(f"{_RULE}; {_got(value)}")
+
+
 def check_settle(value):
     """None for no settling (false, or not given); otherwise the full
     options, defaults filled in. Raises v.ValidationError."""
+    if isinstance(value, str):
+        value = _from_string(value)
     if value is None or value is False:
         return None
     if value is True:
         return dict(DEFAULTS)
     if not isinstance(value, dict):
-        raise v.ValidationError(_RULE)
+        raise v.ValidationError(f"{_RULE}; {_got(value)}")
     options = dict(DEFAULTS)
     for name, given in value.items():
         if name not in DEFAULTS:

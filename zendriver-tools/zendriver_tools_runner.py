@@ -292,16 +292,16 @@ class _Checker:
             self.problem(where, str(e))
 
     def a_settle(self, step, value, where, *_):
-        if value is False:
-            self.problem(where, "settle must be true or an options object")
-            return
         try:
-            zsettle.check_settle(value)
+            options = zsettle.check_settle(value)
         except v.ValidationError as e:
             self.problem(where, str(e))
             return
-        if isinstance(value, dict) and isinstance(value.get("selector"), str):
-            self.placeholders(value["selector"], where, "settle.selector")
+        if options is None:     # false, or a "false" string
+            self.problem(where, "settle must be true or an options object")
+            return
+        if isinstance(options.get("selector"), str):
+            self.placeholders(options["selector"], where, "settle.selector")
 
     def a_webmcp_call(self, step, value, where, *_):
         self.string(step, "webmcp_call", where)

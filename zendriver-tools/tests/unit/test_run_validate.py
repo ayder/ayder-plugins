@@ -83,6 +83,11 @@ def test_the_header_counts_the_problems():
     ({"press": "Entr"}, "unknown key 'Entr'; closest: Enter"),
     ({"press": "a", "modifiers": ["Hyper"]}, "unknown modifier 'Hyper'"),
     ({"settle": False}, "settle must be true or an options object"),
+    ({"settle": "false"}, "settle must be true or an options object"),
+    ({"settle": None}, "settle must be true or an options object"),
+    ({"settle": "yes"}, "settle must be true, false or an object with any "
+     "of: max_scrolls, idle_ms, max_wait_per_scroll_seconds, "
+     'image_wait_seconds, selector; got the string "yes"'),
     ({"settle": {"scrolls": 3}}, "unknown settle option 'scrolls'"),
     ({"webmcp_call": "search", "arguments": [1]},
      "arguments must be a JSON object"),

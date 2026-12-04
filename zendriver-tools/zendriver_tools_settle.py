@@ -136,9 +136,14 @@ _ROUTINE = r"""async (o) => {
     root.scrollHeight, document.body ? document.body.scrollHeight : 0);
   const view = () => el ? el.clientHeight : window.innerHeight;
   const atBottom = () => top() + view() >= height() - 2;
-  // An element whose content overflows and may scroll.
-  const scrollable = () => [...document.querySelectorAll("*")].some((e) =>
+  // Whether the target can scroll at all, by size: its content is taller
+  // than its view (review R1).
+  const fits = () => height() <= view() + 2;
+  // A large element (a third of the window's height or more) whose content
+  // overflows and may scroll: an app layout's panel (review R3).
+  const panel = () => [...document.querySelectorAll("*")].some((e) =>
     e.scrollHeight > e.clientHeight + 2
+    && e.clientHeight >= window.innerHeight / 3
     && ["auto", "scroll", "overlay"].includes(getComputedStyle(e).overflowY));
   let count = 0, observer = null;
   try {
@@ -166,7 +171,7 @@ _ROUTINE = r"""async (o) => {
   };
   const start = top();
   let scrolls = 0, flat = 0, last = height(), stopped = "bottom";
-  let busy = 0, pending = 0, moved = false, grew = false;
+  let busy = 0, pending = 0, grew = false;
   let unscrollable = null;
   try {
     // Let the page's observers see the starting view before it scrolls
@@ -183,15 +188,13 @@ _ROUTINE = r"""async (o) => {
       const before = top();
       setTop(before + Math.max(1, view()));
       scrolls++;
-      if (top() !== before) moved = true;
       if (await quiet(top() !== before)) busy++;
       const h = height();
       grew = h > last;
       if (grew) { last = h; flat = 0; }
       else if (atBottom()) flat++;
     }
-    if (scrolls > 0 && !moved && stopped === "bottom")
-      unscrollable = el ? "element" : (scrollable() ? "window" : null);
+    if (fits()) unscrollable = el ? "element" : (panel() ? "window" : null);
     if (stopped !== "time") {
       const stop = now() + Math.min(o.image_ms, Math.max(0, left()));
       // Images with no rendered box (inside display:none) never start

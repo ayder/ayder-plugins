@@ -213,6 +213,29 @@ def test_an_app_layout_says_to_set_the_selector(open_page):
 
 
 @pytest.mark.browser
+def test_a_target_at_its_bottom_is_not_called_unscrollable(open_page):
+    """Re-check R1: a chat panel that opens at its bottom, and a tall page
+    whose window is at its bottom, can scroll; they get no notice."""
+    open_page("settle_chat.html")
+    lines, _ = _eval("document.getElementById('chat').scrollTop > 0",
+                     settle={"selector": "#chat"})
+    assert lines == ["true"]
+    _eval("window.scrollTo({top: document.documentElement.scrollHeight, "
+          "behavior: 'instant'})")
+    lines, _ = _eval("window.scrollY > 0", settle=True)
+    assert lines == ["true"]
+
+
+@pytest.mark.browser
+def test_a_small_scrollable_block_is_not_a_panel(open_page):
+    """Re-check R3: a short page with a 100 px code block gets no advice to
+    set a selector."""
+    open_page("settle_code.html")
+    lines, _ = _read(settle=True)
+    assert lines[0] == "A short page with a small scrollable code block."
+
+
+@pytest.mark.browser
 def test_an_invalid_settle_selector_is_named(open_page):
     """Review L1."""
     open_page("settle_panel.html")
@@ -342,6 +365,18 @@ def test_a_slow_list_loads_with_a_higher_idle_ms(open_page):
     lines, _ = _eval("window.__batches", settle={"idle_ms": 2500},
                      timeout_seconds=90)
     assert lines[-1] == "9"
+
+
+@pytest.mark.browser
+def test_the_skills_slow_list_pair_loads_it_with_no_notice(open_page):
+    """Re-check R2: max_wait_per_scroll_seconds at least the slowest batch
+    plus idle_ms (2 s + 2.5 s): the whole feed, and no still-loading
+    notice."""
+    open_page("settle_slow_feed.html")
+    lines, _ = _eval("window.__batches",
+                     settle={"idle_ms": 2500, "max_wait_per_scroll_seconds": 5},
+                     timeout_seconds=90)
+    assert lines == ["9"]
 
 
 @pytest.mark.browser

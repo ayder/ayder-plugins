@@ -38,10 +38,13 @@ _SETTLE = {
                                 "has loaded for this many milliseconds "
                                 "(default 300). A request still on its way "
                                 "is not seen, so for a slow list raise "
-                                "idle_ms above its slowest batch and "
-                                "max_wait_per_scroll_seconds with it; an "
-                                "idle_ms above max_wait_per_scroll_seconds "
-                                "raises that wait to idle_ms."},
+                                "idle_ms above its slowest batch, and "
+                                "max_wait_per_scroll_seconds to at least "
+                                "that batch plus idle_ms (2 s batches: "
+                                "idle_ms 2500, max_wait_per_scroll_seconds "
+                                "5); an idle_ms above "
+                                "max_wait_per_scroll_seconds raises that "
+                                "wait to idle_ms."},
              "max_wait_per_scroll_seconds": {
                  "type": "number", "minimum": 0, "default": 1,
                  "description": "Longest wait after one scroll (default 1)."},

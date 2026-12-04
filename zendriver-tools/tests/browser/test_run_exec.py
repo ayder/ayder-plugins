@@ -762,3 +762,41 @@ def test_the_count_line_counts_continue_iterations(fixture_server, pctx,
         {"goto": f"{fixture_server}/run_list.html"},
         {"eval": "sessionStorage.clear()"}] + script))
     assert notes[-1] == line
+
+
+def test_a_name_set_in_some_iterations_is_null_in_the_others(fixture_server,
+                                                             pctx):
+    """D46: no carry-over; an iteration that does not set a name reads it
+    as unset, and its index in the list is null."""
+    out, _ = _ok(_run(pctx, [
+        {"goto": f"{fixture_server}/run_list.html"},
+        {"for_each": [1, 2, 3], "as": "n", "steps": [
+            {"as": "before", "eval": "[typeof vars.extra, lists.extra]"},
+            {"if": "vars.n === 2", "then": [{"as": "extra", "eval": "true"}]}]},
+    ]))
+    assert out["vars"] == {
+        "before": [["undefined", []], ["undefined", [None]],
+                   ["undefined", [None, True]]],
+        "extra": [None, True, None]}
+
+
+def test_a_retried_loop_starts_again_without_its_old_values(fixture_server,
+                                                            pctx):
+    """D47: retries on a for_each run every iteration again; nothing of the
+    failed attempt is seen or kept."""
+    fail_once = ("const k = Number(sessionStorage.getItem('r') || 0) + 1;"
+                 "sessionStorage.setItem('r', String(k));"
+                 "if (k === 1) throw new Error('first attempt'); k")
+    out, notes = _ok(_run(pctx, [
+        {"goto": f"{fixture_server}/run_list.html"},
+        {"eval": "sessionStorage.clear()"},
+        {"for_each": [1, 2], "as": "n", "retries": 1,
+         "retry_delay_seconds": 0, "steps": [
+             {"as": "seen", "eval": "[typeof vars.row, lists.row.length]"},
+             {"as": "row", "eval": "vars.n * 10"},
+             {"if": "vars.n === 2", "then": [{"eval": fail_once}]}]},
+    ]))
+    assert out["vars"] == {"seen": [["undefined", 0], ["undefined", 1]],
+                           "row": [10, 20]}
+    assert out["errors"] == []
+    assert not any("iterations failed" in n for n in notes), notes

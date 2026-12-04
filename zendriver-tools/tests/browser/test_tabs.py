@@ -83,7 +83,7 @@ def test_tabs_have_separate_consoles_and_webmcp_lists(fixture_server):
     assert "marker-t2" in console and "only-in-t1" not in console
     assert '"instant"' not in _ok(bt.browser_webmcp_list())
     t1 = state.tabs["t1"]
-    assert any("only-in-t1" in text for _, text in t1.console_buffer)
+    assert any("only-in-t1" in text for _, text, _ in t1.console_buffer)
     assert any(name == "instant" for _, name in t1.webmcp_tools)
 
 

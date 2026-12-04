@@ -1,0 +1,9 @@
+<!doctype html>
+<html>
+<head><title>Console Iframe</title></head>
+<body>
+<!-- An iframe's log is attributed to the main page's URL (spec §8.2). -->
+<script>console.log("main-page-log");</script>
+<iframe src="console_marker.html?m=inner"></iframe>
+</body>
+</html>

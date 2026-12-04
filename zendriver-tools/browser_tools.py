@@ -193,7 +193,8 @@ def _map_error(exc):
 
 
 def browser_open(url, profile=None, headless=None, console=None, webmcp=None,
-                 device=None, new_tab=False, timeout_seconds=30):
+                 device=None, new_tab=False, console_max_entries=None,
+                 timeout_seconds=30):
     try:
         v.check_url(url)
         v.check_profile(profile)
@@ -207,6 +208,8 @@ def browser_open(url, profile=None, headless=None, console=None, webmcp=None,
         if device is not None:
             v.check_device(device)
         v.check_bool(new_tab, "new_tab")
+        if console_max_entries is not None:
+            v.check_console_max_entries(console_max_entries)
     except v.ValidationError as e:
         return _err(e)
     lost = _forget_lost_browser()
@@ -214,7 +217,8 @@ def browser_open(url, profile=None, headless=None, console=None, webmcp=None,
         final_url, title, kind = state.run_call(
             functools.partial(zb.open_work, url=url, profile=profile,
                               headless=headless, console=console, webmcp=webmcp,
-                              device=device, new_tab=new_tab),
+                              device=device, new_tab=new_tab,
+                              console_max_entries=console_max_entries),
             timeout_s=timeout_seconds, startup=True,
             cleanup=process.cleanup_launch)
     except Exception as e:
@@ -447,23 +451,41 @@ def browser_console(clear=True, capture=None, timeout_seconds=30):
                 else:
                     await zb.disable_capture(state.tab)
                 state.current().console_capture = capture
-        entries = list(state.console_buffer)
+        ts = state.current()
+        entries = list(ts.console_buffer)
+        dropped = (ts.console_dropped, ts.console_buffer.maxlen)
         if clear:
-            state.console_buffer.clear()
+            ts.clear_console()
         url = await state.tab.evaluate("location.href")
-        return entries, url, state.console_capture
+        return entries, dropped, url, state.console_capture
 
     try:
-        entries, url, capture_state = state.run_call(
+        entries, (dropped, kept), url, capture_state = state.run_call(
             work, timeout_s=timeout_seconds)
     except Exception as e:
         return _map_error(e)
-    lines = [f"[{level}] {text}" for level, text in entries]
+    lines = []
+    if dropped:
+        lines.append(dropped_notice(dropped, kept))
+    page = None
+    for level, text, at in entries:
+        if at != page:     # a marker for each page, in order (spec §8.2)
+            lines.append(f"--- {at}")
+            page = at
+        lines.append(f"[{level}] {text}")
     body = ("\n" + "\n".join(lines)) if lines else ""
     if not capture_state:
         body = ("\nConsole capture is off; enable it with "
                 "browser_console(capture=true) or browser_open(console=true).")
     return ToolSuccess(untrusted_line(url) + body)
+
+
+def dropped_notice(dropped, kept):
+    """Spec §8.2 and §2.1: the limit, its value, and how to raise it."""
+    return (f"[Console: {dropped} older entries were dropped; this tab keeps "
+            f"the last {kept} (console_max_entries). Raise "
+            f"console_max_entries in browser_open; it applies to tabs opened "
+            f"after it is set.]")
 
 
 def browser_tabs(switch_to=None, timeout_seconds=30):

@@ -63,9 +63,29 @@ class TabState:
         self.id = tab_id
         self.tab = tab
         self.console_buffer = deque(maxlen=max_entries)
+        self.console_dropped = 0    # entries the bound dropped, since a clear
         self.console_capture = capture
         self.webmcp_tools = {}
+        self.url = ""               # the main frame's URL (spec §8.2)
 
+    def log(self, level, text):
+        """Keep an entry with the page that logged it (spec §8.2): the
+        main-frame URL current when it arrived. Events on one connection
+        are handled in arrival order. The oldest entry goes once the
+        buffer is full, and is counted."""
+        if len(self.console_buffer) == self.console_buffer.maxlen:
+            self.console_dropped += 1
+        self.console_buffer.append((level, text, self.url))
+
+    def clear_console(self):
+        self.console_buffer.clear()
+        self.console_dropped = 0
+
+
+# The console entries each tab opened from now on keeps (browser_open's
+# console_max_entries, spec §8.2, D43); back to the default with a new
+# browser.
+console_max_entries = CONSOLE_MAX_ENTRIES
 
 tabs = {}               # tab id ("t1", …) -> TabState, in opening order
 current_id = None       # the id of the tab every tool acts on
@@ -104,7 +124,7 @@ def current():
 def add_tab(tab, capture=False):
     """Register a tab under the next id; returns its TabState."""
     global _next_tab
-    ts = TabState(f"t{_next_tab}", tab, capture)
+    ts = TabState(f"t{_next_tab}", tab, capture, console_max_entries)
     _next_tab += 1
     tabs[ts.id] = ts
     return ts
@@ -131,10 +151,11 @@ def tab_state(connection):
 
 
 def _forget_tabs():
-    global current_id, _next_tab
+    global current_id, _next_tab, console_max_entries
     tabs.clear()
     current_id = None
     _next_tab = 1
+    console_max_entries = CONSOLE_MAX_ENTRIES
 
 
 def waiting(detail):

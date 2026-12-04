@@ -43,7 +43,7 @@ async def _on_console(event, connection):
     for arg in event.args or []:
         val = getattr(arg, "value", None)
         parts.append(str(val if val is not None else getattr(arg, "description", "")))
-    ts.console_buffer.append((str(event.type_), " ".join(parts)))
+    ts.log(str(event.type_), " ".join(parts))
 
 
 async def _on_exception(event, connection):
@@ -55,7 +55,7 @@ async def _on_exception(event, connection):
     exc = getattr(d, "exception", None)
     if exc is not None and getattr(exc, "description", None):
         text = f"{text}: {exc.description}"
-    ts.console_buffer.append(("exception", text))
+    ts.log("exception", text)
 
 
 async def enable_capture(tab, *, discard):
@@ -80,7 +80,23 @@ async def disable_capture(tab):
     await tab.send(cdp.runtime.disable())
     ts = state.tab_state(tab)
     if ts is not None:
-        ts.console_buffer.clear()
+        ts.clear_console()
+
+
+async def _on_page_url(ev, connection):
+    """Keep the tab's main-frame URL (spec §8.2): a new document, or a
+    same-document route change (pushState, a fragment), so a single-page
+    app's routes count as pages. An iframe's navigation leaves it, so its
+    logs carry the main page's URL."""
+    from zendriver import cdp
+    ts = state.tab_state(connection)
+    if ts is None:
+        return
+    if isinstance(ev, cdp.page.FrameNavigated):
+        if ev.frame.parent_id is None:
+            ts.url = ev.frame.url + (ev.frame.url_fragment or "")
+    elif str(ev.frame_id) == str(ts.tab.target_id):
+        ts.url = ev.url
 
 
 async def settle_replay(deadline):
@@ -112,6 +128,8 @@ async def setup_tab(tab, capture, discard=True):
     fires no focus or focusin event and a list that opens on focus stays
     closed. It holds across navigations (step 1.1 probe)."""
     from zendriver import cdp
+    tab.add_handler(cdp.page.FrameNavigated, _on_page_url)
+    tab.add_handler(cdp.page.NavigatedWithinDocument, _on_page_url)
     await tab.send(cdp.page.enable())
     await tab.send(cdp.page.set_lifecycle_events_enabled(True))
     await tab.send(cdp.emulation.set_focus_emulation_enabled(True))
@@ -536,11 +554,14 @@ async def _start_watching(b, exe):
 
 
 async def open_work(ctx, url, profile, headless, console=None, webmcp=None,
-                    device=None, new_tab=False):
+                    device=None, new_tab=False, console_max_entries=None):
     """browser_open: start the browser with these options if none is
     running (its first tab is t1, new_tab or not), then navigate the
     current tab. On a running browser, exactly navigate_work, or with
-    new_tab, open a tab and make it current (spec §8.1)."""
+    new_tab, open a tab and make it current (spec §8.1).
+    console_max_entries applies to the tabs opened from here on (§8.2)."""
+    if console_max_entries is not None:
+        state.console_max_entries = console_max_entries
     if state.browser is not None:
         if new_tab:
             return await new_tab_work(ctx, url, profile=profile,
@@ -676,6 +697,7 @@ async def _adopt(info):
     source = opener or state.current()
     capture = source.console_capture if source is not None else False
     ts = state.add_tab(tab, capture)
+    ts.url = info.url       # entries it logged already are this page's
     await setup_tab(tab, capture, discard=False)
     await setup_device(tab, state.device_setting)
     if state.webmcp_setting:

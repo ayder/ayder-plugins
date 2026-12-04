@@ -214,6 +214,14 @@ TOOL_DEFINITIONS: Tuple[ToolDefinition, ...] = (
                                            "browser running, the browser "
                                            "starts with the URL in t1.",
                             "default": False},
+                "console_max_entries": {
+                    "type": "integer",
+                    "description": "How many console entries each tab "
+                                   "keeps, oldest dropped first (default "
+                                   "500, any integer of 1 or more). It "
+                                   "applies to tabs opened after it is set, "
+                                   "including the new tab of this call.",
+                    "default": 500},
                 "timeout_seconds": _TIMEOUT,
             },
             ["url"],
@@ -434,8 +442,12 @@ TOOL_DEFINITIONS: Tuple[ToolDefinition, ...] = (
         name="browser_console",
         description=(
             "Read captured console messages and uncaught exceptions from the "
-            "current page, in arrival order (bounded buffer). clear=true "
-            "empties the buffer after reading."
+            "current tab, in arrival order. A line '--- <url>' names the "
+            "page that logged the entries after it, so logs across "
+            "navigations and route changes say which page they came from. "
+            "Each tab keeps the last console_max_entries entries (a "
+            "browser_open option, default 500) and says when older ones "
+            "were dropped. clear=true empties the buffer after reading."
         ),
         parameters=_params(
             {

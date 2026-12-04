@@ -248,14 +248,16 @@ def _protocol_message(e):
     return msg
 
 
-async def evaluate(script):
+async def evaluate(script, bindings=None):
     """Run the agent's script once (spec §7). Returns (json_text, notice).
-    A failure raises ActionError("eval failed: …")."""
+    A failure raises ActionError("eval failed: …"). `bindings` (vars,
+    lists) are passed as values the script can read (browser_run)."""
     from zendriver import cdp
     from zendriver.core.connection import ProtocolException
     state.waiting("the script did not finish")
     try:
-        json_text, notice = await zeval.evaluate(state.tab, cdp, script)
+        json_text, notice = await zeval.evaluate(state.tab, cdp, script,
+                                                 bindings)
     except zeval.EvalFailed as e:
         raise ActionError(f"eval failed: {e}") from None
     except ProtocolException as e:
@@ -403,3 +405,65 @@ async def webmcp_call(deadline, name, arguments, frame_id=None,
         raise ActionError(
             f"WebMCP tool '{name}' failed: {_webmcp_error_message(ev)}")
     raise ActionError(f"WebMCP tool '{name}' was cancelled.")
+
+
+async def wait_for(deadline, selector):
+    """Wait until an element matching the selector has a rendered box
+    (browser_run's wait_for step). An element present with no box does not
+    count."""
+    expr = ("(() => { for (const el of document.querySelectorAll("
+            + json.dumps(selector) + ")) {"
+            " if (el.getClientRects().length > 0) return true; }"
+            " return false; })()")
+    state.waiting(f"selector {selector!r} not visible")
+    while True:
+        if await state.tab.evaluate(expr):
+            state.waiting(None)
+            return True
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise state.DeadlineExpired(f"selector {selector!r} not visible")
+        await asyncio.sleep(min(0.1, remaining))
+
+
+async def screenshot(deadline, full_page=False, selector=None):
+    """PNG bytes of the viewport, the whole page, or the first visible
+    element matching the selector (scrolled into view first)."""
+    import base64
+    from zendriver import cdp
+    clip = None
+    if selector is not None:
+        expr = ("(() => { for (const el of document.querySelectorAll("
+                + json.dumps(selector) + ")) {"
+                " const r = el.getBoundingClientRect();"
+                " if (r.width > 0 && r.height > 0) {"
+                " el.scrollIntoView({block: 'center'});"
+                " const q = el.getBoundingClientRect();"
+                " return {x: q.left + scrollX, y: q.top + scrollY,"
+                " width: q.width, height: q.height}; } }"
+                " return null; })()")
+        state.waiting(f"selector {selector!r} not visible")
+        while True:
+            box = await state.tab.evaluate(expr)
+            if box:
+                state.waiting(None)
+                break
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise state.DeadlineExpired(
+                    f"selector {selector!r} not visible")
+            await asyncio.sleep(min(0.1, remaining))
+        clip = cdp.page.Viewport(x=box["x"], y=box["y"], width=box["width"],
+                                 height=box["height"], scale=1)
+    elif full_page:
+        size = await state.tab.evaluate(
+            "({width: document.documentElement.scrollWidth,"
+            " height: Math.max(document.documentElement.scrollHeight,"
+            " document.body ? document.body.scrollHeight : 0)})")
+        clip = cdp.page.Viewport(x=0, y=0, width=size["width"],
+                                 height=size["height"], scale=1)
+    data = await state.tab.send(cdp.page.capture_screenshot(
+        format_="png", clip=clip, capture_beyond_viewport=clip is not None))
+    if not data:
+        raise ActionError("the screenshot came back empty")
+    return base64.b64decode(data)

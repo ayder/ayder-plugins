@@ -1,0 +1,463 @@
+"""F2 execution (spec §4.3–4.5, D46, D47, M4–M7, AC-3b, AC-3c, AC-4):
+browser_run's steps in real Chrome, on the run_list/run_item fixture site
+and the existing search and WebMCP fixtures. Each test checks the output
+object the agent gets."""
+import json
+import re
+import struct
+from pathlib import Path
+
+import pytest
+
+import browser_tools as bt
+from ayder_cli.core.context import ProjectContext
+from ayder_cli.core.result import ToolError, ToolSuccess
+from zendriver_tools_format import RUN_HEADER
+
+pytestmark = pytest.mark.browser
+
+
+@pytest.fixture
+def pctx(tmp_path):
+    root = tmp_path / "project"
+    scratch = tmp_path / "scratch"
+    root.mkdir()
+    scratch.mkdir()
+    return ProjectContext(str(root), scratch_dir=scratch)
+
+
+def _ok(result):
+    """The output object of a run that succeeded, and its notes."""
+    assert isinstance(result, ToolSuccess), result
+    lines = str(result).split("\n")
+    assert lines[0] == RUN_HEADER
+    return json.loads(lines[-1]), lines[1:-1]
+
+
+def _failed(result):
+    """The error text and the partial output saved with it."""
+    assert isinstance(result, ToolError), result
+    text = str(result)
+    assert text.startswith(RUN_HEADER + "\n"), text
+    m = re.search(r"\[The partial output \(vars collected so far, errors, "
+                  r"error\) is in (.+)\.\]$", text)
+    assert m, text
+    return text, json.loads(Path(m.group(1)).read_text(encoding="utf-8"))
+
+
+def _run(pctx, steps, **kw):
+    script = {"steps": steps}
+    for key in ("result", "max_nesting"):
+        if key in kw:
+            script[key] = kw.pop(key)
+    return bt.browser_run(script=script, project_ctx=pctx, **kw)
+
+
+def test_reading_steps_store_their_values(fixture_server, pctx):
+    base = fixture_server
+    out, notes = _ok(_run(pctx, [
+        {"as": "start", "goto": f"{base}/run_list.html"},
+        {"as": "late", "wait_for": ".late"},
+        {"as": "heading", "read": "h1"},
+        {"as": "count", "eval": "document.querySelectorAll('a.item').length"},
+        {"as": "settled", "settle": True},
+        {"as": "after_click", "click": "#next"},
+        # The next eval sees the page the click opened (M5).
+        {"as": "title", "eval": "document.title"},
+        {"as": "slept", "sleep": 0.1},
+        {"as": "page", "read": None},
+    ]))
+    assert notes == ["[No browser was running; started one with "
+                     "browser_open's defaults.]"]
+    assert out == {
+        "result": out["vars"], "errors": [], "error": None,
+        "vars": {"start": f"{base}/run_list.html", "late": True,
+                 "heading": "Products", "count": 3, "settled": True,
+                 "after_click": f"{base}/run_item.html?n=1",
+                 "title": "Item 1", "slept": True,
+                 "page": "Item 1\n\n10\n\nnext"}}
+
+
+def test_wait_for_needs_a_rendered_box(fixture_server, pctx):
+    text, partial = _failed(_run(pctx, [
+        {"goto": f"{fixture_server}/run_list.html"},
+        {"name": "hidden", "wait_for": "#hidden", "timeout_seconds": 1},
+    ]))
+    assert text.split("\n")[2] == (
+        f"browser_run stopped at steps[1] (hidden), on "
+        f"{fixture_server}/run_list.html: the step exceeded its deadline "
+        "(timeout_seconds=1): selector '#hidden' not visible. Raise the "
+        "step's timeout_seconds to wait longer.")
+    assert partial["error"] == {
+        "step": "steps[1]", "name": "hidden", "iteration": None,
+        "url": f"{fixture_server}/run_list.html",
+        "message": "the step exceeded its deadline (timeout_seconds=1): "
+                   "selector '#hidden' not visible. Raise the step's "
+                   "timeout_seconds to wait longer."}
+    assert partial["result"] is None
+
+
+def test_a_form_flow(fixture_server, pctx):
+    base = fixture_server
+    out, _ = _ok(_run(pctx, [
+        {"goto": f"{base}/search.html"},
+        {"as": "typed", "type": "#q", "value": "red shoes"},
+        {"as": "after_key", "press": "Enter", "selector": "#q"},
+        {"wait_for": "#results"},
+        {"as": "results", "read": "#results"},
+        {"goto": f"{base}/search.html"},
+        {"as": "submitted", "type": "#q", "value": "hats", "submit": True},
+        {"as": "url", "eval": "location.href"},
+    ]))
+    assert out["vars"] == {
+        "typed": 9,
+        "after_key": f"{base}/search_results.html?q=red%20shoes",
+        "results": "results", "submitted": 4,
+        "url": f"{base}/search_results.html?q=hats"}
+
+
+def test_webmcp_steps(fixture_server, pctx):
+    out, _ = _ok(_run(pctx, [
+        {"goto": f"{fixture_server}/webmcp_main.html"},
+        {"as": "word", "eval": "'hello'"},
+        {"as": "tools", "webmcp_list": True},
+        {"as": "echo", "webmcp_call": "echo",
+         "arguments": {"text": "${word} world"}},
+    ]))
+    names = sorted({t["name"] for t in out["vars"]["tools"]})
+    assert "echo" in names and "fail" in names
+    assert out["vars"]["echo"] == {
+        "content": [{"type": "text", "text": "main-echo:hello world"}]}
+
+
+def test_if_takes_then_or_else(fixture_server, pctx):
+    out, _ = _ok(_run(pctx, [
+        {"goto": f"{fixture_server}/run_list.html"},
+        {"as": "has_items", "if": "document.querySelectorAll('a.item').length",
+         "then": [{"as": "branch", "eval": "'then'"}],
+         "else": [{"as": "branch", "eval": "'else'"}]},
+        {"if": ["const missing = document.querySelector('#nope');",
+                "missing !== null"],
+         "then": [{"as": "other", "eval": "'then'"}],
+         "else": [{"as": "other", "eval": "'else'"}]},
+    ]))
+    assert out["vars"] == {"has_items": 3, "branch": "then", "other": "else"}
+
+
+def test_repeat_until_collects_per_iteration(fixture_server, pctx):
+    """Following the next links item by item: until sees the iteration's
+    values, and the names collect one value per iteration."""
+    out, _ = _ok(_run(pctx, [
+        {"goto": f"{fixture_server}/run_item.html?n=1"},
+        {"as": "pages", "repeat": [
+            {"as": "name", "read": "#name"},
+            {"as": "has_next", "eval": "!!document.querySelector('#next')"},
+            {"if": "vars.has_next", "then": [{"click": "#next"}]}],
+         "until": "!vars.has_next"},
+    ]))
+    assert out["vars"] == {"pages": 3,
+                           "name": ["Item 1", "Item 2", "Item 3"],
+                           "has_next": [True, True, False]}
+
+
+def test_repeat_fails_at_max_iterations_and_keeps_its_values(fixture_server,
+                                                             pctx):
+    text, partial = _failed(_run(pctx, [
+        {"goto": f"{fixture_server}/run_list.html"},
+        {"name": "forever", "repeat": [{"as": "n", "eval": "1"}],
+         "until": "false", "max_iterations": 3},
+    ]))
+    assert partial["error"]["message"] == (
+        "repeat stopped at max_iterations (3): until was still not true. "
+        "Raise max_iterations to allow more.")
+    assert partial["error"]["step"] == "steps[1]"
+    assert partial["vars"] == {"n": [1, 1, 1]}
+
+
+def test_a_failing_until_is_not_swallowed_by_continue(fixture_server, pctx):
+    _text, partial = _failed(_run(pctx, [
+        {"goto": f"{fixture_server}/run_list.html"},
+        {"repeat": [{"as": "n", "eval": "7"}], "on_error": "continue",
+         "until": "nope.length"},
+    ]))
+    assert partial["error"]["message"].split("\n")[0] == (
+        "until: eval failed: ReferenceError: nope is not defined")
+    assert partial["error"]["iteration"] == [0]
+    assert partial["vars"] == {"n": [7]}
+    assert partial["errors"] == []
+
+
+FLAKY = ["const n = Number(sessionStorage.getItem('n') || 0) + 1;",
+         "sessionStorage.setItem('n', String(n));",
+         "if (n < 3) throw new Error('attempt ' + n);",
+         "n"]
+
+
+def test_retries_run_a_failing_step_again(fixture_server, pctx):
+    out, _ = _ok(_run(pctx, [
+        {"goto": f"{fixture_server}/run_list.html"},
+        {"as": "attempts", "eval": FLAKY, "retries": 2,
+         "retry_delay_seconds": 0},
+    ]))
+    assert out["vars"] == {"attempts": 3}
+
+
+def test_retries_used_up_say_so(fixture_server, pctx):
+    _text, partial = _failed(_run(pctx, [
+        {"goto": f"{fixture_server}/run_list.html"},
+        {"as": "attempts", "eval": FLAKY, "retries": 1,
+         "retry_delay_seconds": 0},
+    ]))
+    assert partial["error"]["message"].split("\n")[0] == (
+        "eval failed: Error: attempt 2 (all 2 attempts of steps[1] failed; "
+        "retries=1. Raise retries to try more times.)")
+
+
+def test_a_retried_container_starts_again_without_its_old_values(
+        fixture_server, pctx):
+    """D47: retries on a container run it again from the start; the failed
+    attempt's values are discarded."""
+    out, _ = _ok(_run(pctx, [
+        {"goto": f"{fixture_server}/run_list.html"},
+        {"if": "true", "retries": 2, "retry_delay_seconds": 0, "then": [
+            {"as": "first", "eval": "sessionStorage.getItem('n') || 'none'"},
+            {"as": "attempts", "eval": FLAKY}]},
+    ]))
+    # The third attempt's values: the first two attempts set n to 1 and 2.
+    assert out["vars"] == {"first": "2", "attempts": 3}
+
+
+def _png_size(path):
+    data = Path(path).read_bytes()
+    assert data[:8] == b"\x89PNG\r\n\x1a\n"
+    return struct.unpack(">II", data[16:24])
+
+
+def test_screenshots(fixture_server, pctx):
+    out, _ = _ok(_run(pctx, [
+        {"goto": f"{fixture_server}/run_list.html"},
+        {"as": "ratio", "eval": "devicePixelRatio"},
+        {"as": "view", "eval": "[innerWidth, innerHeight]"},
+        {"as": "page", "eval": "[document.documentElement.scrollWidth, "
+                               "document.documentElement.scrollHeight]"},
+        {"as": "viewport", "screenshot": None},
+        {"as": "full", "screenshot": "shots/full.png", "full_page": True},
+        {"as": "box", "screenshot": "shots/box-${ratio}.png",
+         "selector": "#box"},
+    ]))
+    v = out["vars"]
+    r = v["ratio"]
+    scratch = Path(pctx.scratch_dir)
+    assert Path(v["viewport"]).parent == scratch / "browser"
+    assert Path(v["viewport"]).name.endswith("-screenshot.png")
+    assert _png_size(v["viewport"]) == (v["view"][0] * r, v["view"][1] * r)
+    assert v["full"] == str((scratch / "shots" / "full.png").resolve())
+    assert _png_size(v["full"]) == (v["page"][0] * r, v["page"][1] * r)
+    # The element 1500 px down the page, scrolled into view first.
+    assert v["box"] == str((scratch / "shots" / f"box-{r}.png").resolve())
+    assert _png_size(v["box"]) == (120 * r, 80 * r)
+
+
+def test_an_existing_screenshot_path_is_refused_before_the_run(
+        fixture_server, pctx):
+    shots = Path(pctx.scratch_dir) / "shots"
+    shots.mkdir()
+    (shots / "a.png").write_bytes(b"old")
+    r = _run(pctx, [{"goto": f"{fixture_server}/run_list.html"},
+                    {"screenshot": "shots/a.png"}])
+    assert isinstance(r, ToolError) and r.category == "validation"
+    assert "already exists; pass overwrite=true" in str(r)
+    out, _ = _ok(_run(pctx, [{"goto": f"{fixture_server}/run_list.html"},
+                             {"screenshot": "shots/a.png",
+                              "overwrite": True}]))
+    assert _png_size(shots / "a.png")
+
+
+def test_a_failure_stops_the_run_and_keeps_what_was_collected(
+        fixture_server, pctx):
+    base = fixture_server
+    text, partial = _failed(_run(pctx, [
+        {"goto": f"{base}/run_list.html"},
+        {"as": "links", "eval": "[...document.querySelectorAll('a.item')]"
+                                ".map(a => a.href)"},
+        {"for_each": "links", "as": "link", "steps": [
+            {"goto": "${link}"},
+            {"as": "title", "eval": "document.title"},
+            {"name": "price", "as": "price", "wait_for": ".price",
+             "timeout_seconds": 1},
+            {"as": "after", "eval": "'after'"}]},
+    ]))
+    url2 = f"{base}/run_item.html?n=2"
+    assert partial["error"] == {
+        "step": "steps[2].steps[2]", "name": "price", "iteration": [1],
+        "url": url2,
+        "message": "the step exceeded its deadline (timeout_seconds=1): "
+                   "selector '.price' not visible. Raise the step's "
+                   "timeout_seconds to wait longer."}
+    # The failing iteration keeps what it stored, null for the rest.
+    assert partial["vars"] == {
+        "links": [f"{base}/run_item.html?n={n}" for n in (1, 2, 3)],
+        "title": ["Item 1", "Item 2"], "price": [True, None],
+        "after": ["after", None]}
+    assert partial["result"] is None
+    assert text.split("\n")[2].startswith(
+        f"browser_run stopped at steps[2].steps[2] (price), iteration [1], "
+        f"on {url2}: ")
+
+
+def test_continue_records_the_failure_and_nulls_the_iteration(
+        fixture_server, pctx):
+    base = fixture_server
+    out, notes = _ok(_run(pctx, [
+        {"goto": f"{base}/run_list.html"},
+        {"for_each": [1, 2, 3], "as": "n", "on_error": "continue", "steps": [
+            {"goto": f"{base}/run_item.html?n=" + "${n}"},
+            {"as": "title", "eval": "document.title"},
+            {"name": "price", "as": "price", "read": ".price",
+             "timeout_seconds": 1}]},
+        {"as": "summary", "eval": "vars.title.map((t, i) => "
+                                  "[t, vars.price[i]])"},
+    ], result="summary"))
+    assert notes[-1] == "1 of 3 iterations failed; see errors."
+    # M7: the failed iteration's title is null too, though it was stored.
+    assert out["vars"]["title"] == ["Item 1", None, "Item 3"]
+    assert out["vars"]["price"] == ["10", None, "30"]
+    assert out["result"] == [["Item 1", "10"], [None, None],
+                             ["Item 3", "30"]]
+    assert out["errors"] == [{
+        "step": "steps[1].steps[2]", "name": "price", "iteration": [1],
+        "url": f"{base}/run_item.html?n=2",
+        "message": "the step exceeded its deadline (timeout_seconds=1): "
+                   "selector '.price' not found. Raise the step's "
+                   "timeout_seconds to wait longer."}]
+
+
+def test_loop_names_are_per_iteration_and_lists_after(fixture_server, pctx):
+    """D46: inside the loop a name is this iteration's value, in ${…} and
+    vars; lists holds the finished iterations; after the loop the name is
+    the list. Nested loops give lists of lists."""
+    base = fixture_server
+    out, _ = _ok(_run(pctx, [
+        {"goto": f"{base}/run_list.html"},
+        {"for_each": [1, 3], "as": "n", "steps": [
+            {"as": "link", "eval": "'run_item.html?n=' + vars.n"},
+            {"goto": f"{base}/" + "${link}"},
+            {"as": "seen", "eval": "[vars.link, lists.link]"},
+            {"as": "words", "eval": "document.title.split(' ')"},
+            {"for_each": "words", "as": "w", "steps": [
+                {"as": "upper", "eval": "vars.w.toUpperCase()"}]}]},
+    ]))
+    assert out["vars"] == {
+        "link": ["run_item.html?n=1", "run_item.html?n=3"],
+        "seen": [["run_item.html?n=1", []],
+                 ["run_item.html?n=3", ["run_item.html?n=1"]]],
+        "words": [["Item", "1"], ["Item", "3"]],
+        "upper": [["ITEM", "1"], ["ITEM", "3"]]}
+
+
+def test_a_name_not_set_in_this_iteration_fails_the_step(fixture_server,
+                                                        pctx):
+    _text, partial = _failed(_run(pctx, [
+        {"goto": f"{fixture_server}/run_list.html"},
+        {"for_each": [1, 2], "as": "n", "steps": [
+            {"if": "vars.n === 1", "then": [{"as": "link", "eval": "'h1'"}]},
+            {"as": "undefined_in_eval", "eval": "typeof vars.link"},
+            {"click": "${link}"}]},
+    ]))
+    assert partial["error"]["message"] == "link is not set in this iteration"
+    assert partial["error"]["iteration"] == [1]
+    assert partial["vars"]["undefined_in_eval"] == ["string", "undefined"]
+
+
+def test_a_goto_from_page_data_opens_only_http(fixture_server, pctx):
+    base = fixture_server
+    for bad in ("javascript:alert(1)", "file:///etc/hosts"):
+        _text, partial = _failed(_run(pctx, [
+            {"goto": f"{base}/run_list.html"},
+            {"as": "link", "eval": json.dumps(bad)},
+            {"goto": "${link}"}]))
+        assert partial["error"]["message"] == (
+            f"goto {bad!r} is not an http:// or https:// URL; it was not "
+            "opened")
+        assert partial["error"]["url"] == f"{base}/run_list.html"
+
+
+def test_a_step_deadline_is_the_earlier_of_its_own_and_the_runs(
+        fixture_server, pctx):
+    _text, partial = _failed(_run(pctx, [
+        {"goto": f"{fixture_server}/run_list.html"},
+        {"name": "long", "sleep": 30, "timeout_seconds": 600}],
+        timeout_seconds=4))
+    assert partial["error"]["message"] == (
+        "the run exceeded its deadline (timeout_seconds=4): the sleep of 30 "
+        "s did not finish. Raise browser_run's timeout_seconds to wait "
+        "longer.")
+    assert partial["error"]["step"] == "steps[1]"
+
+
+def test_the_run_deadline_ends_a_continue_loop_and_keeps_vars(
+        fixture_server, pctx):
+    """M4: the run's deadline is not a step failure a continue loop
+    absorbs; the output still comes back, with what was collected."""
+    _text, partial = _failed(_run(pctx, [
+        {"goto": f"{fixture_server}/run_list.html"},
+        {"for_each": [1, 2, 3, 4, 5], "as": "n", "on_error": "continue",
+         "steps": [{"as": "got", "eval": "vars.n"},
+                   {"name": "wait", "sleep": 1.5}]}],
+        timeout_seconds=4))
+    err = partial["error"]
+    assert err["step"] == "steps[1].steps[1]" and err["name"] == "wait"
+    assert err["message"].startswith(
+        "the run exceeded its deadline (timeout_seconds=4): ")
+    assert partial["errors"] == []
+    got = partial["vars"]["got"]
+    assert 2 <= len(got) <= 3 and got == list(range(1, len(got) + 1))
+
+
+def test_a_container_timeout_bounds_its_steps(fixture_server, pctx):
+    _text, partial = _failed(_run(pctx, [
+        {"goto": f"{fixture_server}/run_list.html"},
+        {"for_each": [1, 2, 3], "as": "n", "timeout_seconds": 1.5,
+         "steps": [{"sleep": 1}]}]))
+    assert partial["error"]["message"] == (
+        "the step exceeded the deadline of steps[1] (timeout_seconds=1.5): "
+        "the sleep of 1 s did not finish. Raise timeout_seconds on steps[1] "
+        "to wait longer.")
+    assert partial["error"]["iteration"] == [1]
+
+
+def test_result_picks_a_variable(fixture_server, pctx):
+    out, _ = _ok(_run(pctx, [
+        {"goto": f"{fixture_server}/run_list.html"},
+        {"as": "heading", "read": "h1"},
+        {"for_each": [1, 2], "as": "n", "steps": [
+            {"as": "double", "eval": "vars.n * 2"}]}], result="double"))
+    assert out == {"result": [2, 4],
+                   "vars": {"heading": "Products", "double": [2, 4]},
+                   "errors": [], "error": None}
+
+
+def test_literal_placeholders_and_list_substitution(fixture_server, pctx):
+    out, _ = _ok(_run(pctx, [
+        {"goto": f"{fixture_server}/search.html"},
+        {"as": "who", "eval": "'shoes'"},
+        {"for_each": ["red ${who}", "$${who}"], "as": "q", "steps": [
+            {"type": "#q", "value": "${q}"},
+            {"as": "value", "eval": "document.querySelector('#q').value"}]},
+    ]))
+    assert out["vars"]["value"] == ["red shoes", "${who}"]
+
+
+def test_settle_notices_come_once_per_step(fixture_server, pctx):
+    """§2.1: a settle step's limit is not hit silently; in a loop its
+    notice is listed once, with the number of iterations it came in."""
+    out, notes = _ok(_run(pctx, [
+        {"goto": f"{fixture_server}/settle_infinite.html"},
+        {"for_each": [1, 2], "as": "n", "steps": [
+            {"settle": {"max_scrolls": 2, "idle_ms": 100}}]}]))
+    assert notes == [
+        "[No browser was running; started one with browser_open's "
+        "defaults.]",
+        "steps[1].steps[0]: [Settle stopped after 2 scrolls (max_scrolls) "
+        "before reaching the bottom of the page. Raise settle.max_scrolls.] "
+        "(in 2 iterations)"]

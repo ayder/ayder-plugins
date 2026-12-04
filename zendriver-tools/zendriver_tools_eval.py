@@ -30,6 +30,13 @@ CDP line number + 1 is the agent's line; on that first line the column is
 corrected by the wrapper's prefix. No script name is added, so page stack
 traces show <anonymous>, as for the DevTools console.
 
+Bindings (browser_run, spec §4.3, L6): `vars` and `lists` reach a step's
+script as Runtime.callFunctionOn arguments, never as text, so page data
+cannot change the script. They are put on the page's global object under a
+symbol, and the wrapper's first line takes them off it into block-scoped
+constants before the agent's script, which runs in a nested block so it may
+declare names of its own. They are passed only to a script that names them.
+
 zendriver is not imported here: the cdp module is passed in, and the module
 imports nothing from ayder_cli.
 """
@@ -164,17 +171,40 @@ def _primitive(ro):
     return json.dumps(ro.value, ensure_ascii=False), None
 
 
-async def evaluate(tab, cdp, script):
+_BINDINGS = "Symbol.for('zendriver-tools.bindings')"
+_PUT = ("function (...values) { Object.defineProperty(this, "
+        + _BINDINGS + ", {value: values, configurable: true}); }")
+
+
+async def _bind(tab, cdp, bindings):
+    """Put the bindings' values on the global object; returns the
+    declaration the wrapper starts with."""
+    g, _exc = await tab.send(cdp.runtime.evaluate(expression="globalThis"))
+    try:
+        _res, exc = await tab.send(cdp.runtime.call_function_on(
+            _PUT, object_id=g.object_id,
+            arguments=[cdp.runtime.CallArgument(value=v)
+                       for v in bindings.values()]))
+    finally:
+        await _release(tab, cdp, g.object_id)
+    if exc is not None:
+        raise EvalFailed(_description(exc))
+    return ("const [" + ", ".join(bindings) + "] = ((s) => { const a = "
+            "globalThis[s]; delete globalThis[s]; return a; })(" + _BINDINGS
+            + ");")
+
+
+async def evaluate(tab, cdp, script, bindings=None):
     """Evaluate the agent's script once. Returns (json_text, notice), where
-    notice is None or NO_VALUE. Raises EvalFailed."""
+    notice is None or NO_VALUE. Raises EvalFailed. `bindings` maps names
+    (vars, lists) to JSON values the script can read."""
     # The script starts on each wrapper's first line, so its line numbers
     # are the agent's; no script name is added (D45: a name in page stack
     # traces is an automation marker).
     expr_arrow = "(async () => ("
     if script.lstrip().startswith("{") and await _compiles(
             tab, cdp, expr_arrow + script + "\n))") is None:
-        form, prefix = "an expression", "("
-        source = prefix + script + "\n)"
+        form, prefix, suffix = "an expression", "(", "\n)"
     else:
         arrow = "(async () => {"
         exc = await _compiles(tab, cdp, arrow + script + "\n})")
@@ -184,8 +214,13 @@ async def evaluate(tab, cdp, script):
             raise EvalFailed(
                 "SyntaxError (read as statements): a closing bracket ends the "
                 "script early; nothing ran")
-        form, prefix = "statements", "{"
-        source = prefix + script + "\n}"
+        form, prefix, suffix = "statements", "{", "\n}"
+    if bindings:
+        # One outer block holds the constants; the script's own form
+        # follows on the same first line, so its line numbers are kept.
+        prefix = "{" + await _bind(tab, cdp, bindings) + prefix
+        suffix += "}"
+    source = prefix + script + suffix
     ro, exc = await tab.send(cdp.runtime.evaluate(
         expression=source, repl_mode=True, await_promise=True,
         user_gesture=True, allow_unsafe_eval_blocked_by_csp=True))

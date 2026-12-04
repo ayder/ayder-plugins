@@ -1,4 +1,4 @@
-"""S1: the tool contract — nine definitions, exact flags and schemas."""
+"""S1: the tool contract — the definitions, exact flags and schemas."""
 import browser_definitions as bd
 
 EXPECTED = {
@@ -14,6 +14,7 @@ EXPECTED = {
     "browser_close": ("w", True),
     "browser_webmcp_list": ("r", False),
     "browser_webmcp_call": ("x", True),
+    "browser_run": ("x", True),
 }
 
 SUPPORTED_PARAMS = {
@@ -39,6 +40,9 @@ SUPPORTED_PARAMS = {
                             "timeout_seconds", "save_to", "save_in_project",
                             "overwrite", "preview_chars",
                             "navigation_start_seconds"},
+    "browser_run": {"script", "script_path", "max_chars", "timeout_seconds",
+                    "save_to", "save_in_project", "overwrite",
+                    "preview_chars"},
 }
 
 REQUIRED = {
@@ -53,6 +57,7 @@ REQUIRED = {
     "browser_close": [],
     "browser_webmcp_list": [],
     "browser_webmcp_call": ["name"],
+    "browser_run": [],
 }
 
 
@@ -186,3 +191,18 @@ def test_settle_schema():
         for needle in ("timeout_seconds", "max_scrolls", "selector",
                        "lazy"):
             assert needle in d, (name, needle)
+
+
+def test_browser_run_definition():
+    """Spec §4.6: the script file is a path parameter ayder resolves in the
+    project; the run's timeout defaults to 60 with no upper limit; the
+    whole output reaches the agent (max_result_chars=0)."""
+    td = {td.name: td for td in bd.TOOL_DEFINITIONS}["browser_run"]
+    assert td.path_parameters == ("script_path",)
+    assert td.max_result_chars == 0
+    t = td.parameters["properties"]["timeout_seconds"]
+    assert t["minimum"] == 1 and "maximum" not in t and t["default"] == 60
+    assert "default 60, no upper limit" in t["description"]
+    assert td.parameters["properties"]["script"]["type"] == "object"
+    # D47: the agent is told that a retried container acts again.
+    assert "run the whole container again" in td.description

@@ -19,8 +19,13 @@ import json
 import math
 import re
 
+import asyncio
+import time
+
+import zendriver_tools_actions as actions
 import zendriver_tools_keys as zkeys
 import zendriver_tools_settle as zsettle
+import zendriver_tools_state as state
 import zendriver_tools_validation as v
 
 ACTIONS = ("goto", "wait_for", "eval", "read", "click", "type", "press",
@@ -670,8 +675,13 @@ class Variables:
 
     # -- values --
 
+    def home(self):
+        """The values a step stores into here: the current iteration's, or
+        the top level's."""
+        return self.frames[-1].current if self.frames else self.top
+
     def set(self, name, value):
-        (self.frames[-1].current if self.frames else self.top)[name] = value
+        self.home()[name] = value
 
     def get(self, name):
         # The innermost running loop that collects the name holds it: only
@@ -752,3 +762,405 @@ class Variables:
             return [self.substitute_arguments(x) for x in value]
         return value
 
+
+# -- execution (§4.3–4.5) -----------------------------------------------------
+
+DEFAULT_STEP_TIMEOUT = 30
+DEFAULT_MAX_ITERATIONS = 100
+DEFAULT_RETRY_DELAY = 1
+# Past a step's deadline, how long a driver call that does not return is
+# waited for before the step is abandoned. The actions check the deadline
+# themselves; this only bounds a call that hangs.
+GRACE_SECONDS = 1.0
+_NAMES_VARS = re.compile(r"\bvars\b")
+_NAMES_LISTS = re.compile(r"\blists\b")
+
+
+class StepFailed(Exception):
+    """A step failed. `error` is the output's error object; `run_deadline`
+    marks the run's own deadline, which no loop or retry absorbs."""
+
+    def __init__(self, error, run_deadline=False):
+        super().__init__(error["message"])
+        self.error = error
+        self.run_deadline = run_deadline
+
+
+def _n(number):
+    return int(number) if float(number).is_integer() else number
+
+
+def _truthy(value):
+    """JavaScript truthiness of a JSON value."""
+    if value is None or value is False:
+        return False
+    if value is True:
+        return True
+    if isinstance(value, (int, float)):
+        return value != 0
+    if isinstance(value, str):
+        return value != ""
+    return True
+
+
+def _message(exc):
+    """A step failure's message from an exception."""
+    if isinstance(exc, (actions.ActionError, VariableError)):
+        return str(exc)
+    message = getattr(exc, "message", None)   # zendriver's ProtocolException
+    if isinstance(message, str) and message:
+        return message.split("\n")[0]
+    text = str(exc)
+    return text or type(exc).__name__
+
+
+class Runner:
+    """Runs a validated script on the current tab.
+
+    `env` gives what lies outside the runner:
+    - env.open_browser(deadline, url): a coroutine that starts a browser and
+      opens url, returning (final_url, title), or None to refuse;
+    - env.save_screenshot(path, overwrite, data): writes the PNG (path None:
+      a new file in the scratch folder) and returns its absolute path.
+    """
+
+    def __init__(self, script, deadline, timeout_seconds, env):
+        self.script = script
+        self.vars = Variables(script)
+        self.env = env
+        self.errors = []
+        self.notices = []    # (step path, iteration, notice)
+        self.iterations = 0  # loop iterations run, for the error count
+        # The deadlines in force, as (time, step path or None for the run,
+        # timeout_seconds): the run's, then each container step's own.
+        self.limits = [(deadline, None, timeout_seconds)]
+
+    async def run(self):
+        """Returns the output object (§4.5)."""
+        error = None
+        try:
+            await self._steps(self.script["steps"], "steps")
+        except StepFailed as e:
+            error = e.error
+        out = self.vars.output()
+        result = None
+        if error is None:
+            result = out.get(self.script["result"]) \
+                if "result" in self.script else out
+        return {"result": result, "vars": out, "errors": self.errors,
+                "error": error}
+
+    # -- failures --
+
+    async def _url(self):
+        if state.tab is None:
+            return None
+        try:
+            return await asyncio.wait_for(
+                state.tab.evaluate("location.href"), 2)
+        except BaseException as e:
+            if isinstance(e, asyncio.CancelledError):
+                raise
+            return None
+
+    async def _failed(self, step, path, message, run_deadline=False):
+        return StepFailed({"step": path, "name": step.get("name"),
+                           "iteration": self.vars.iteration(),
+                           "url": await self._url(), "message": message},
+                          run_deadline)
+
+    def _deadline_message(self, limit, path, detail):
+        _at, owner, seconds = limit
+        if owner is None:
+            return (f"the run exceeded its deadline (timeout_seconds="
+                    f"{_n(seconds)}): {detail}. Raise browser_run's "
+                    "timeout_seconds to wait longer.")
+        if owner == path:
+            return (f"the step exceeded its deadline (timeout_seconds="
+                    f"{_n(seconds)}): {detail}. Raise the step's "
+                    "timeout_seconds to wait longer.")
+        return (f"the step exceeded the deadline of {owner} (timeout_seconds="
+                f"{_n(seconds)}): {detail}. Raise timeout_seconds on {owner} "
+                "to wait longer.")
+
+    async def _check_run_deadline(self, step, path):
+        if time.monotonic() >= self.limits[0][0]:
+            raise await self._failed(
+                step, path, self._deadline_message(
+                    self.limits[0], path, "the step could not start"),
+                run_deadline=True)
+
+    # -- steps --
+
+    async def _steps(self, steps, path):
+        for i, step in enumerate(steps):
+            await self._step(step, f"{path}[{i}]")
+
+    async def _step(self, step, path):
+        action = next(k for k in step if k in ACTIONS)
+        retries = step.get("retries", 0)
+        delay = step.get("retry_delay_seconds", DEFAULT_RETRY_DELAY)
+        attempt = 0
+        while True:
+            await self._check_run_deadline(step, path)
+            errors_before = len(self.errors)
+            home = self.vars.home()
+            saved = dict(home)
+            try:
+                value = await self._attempt(step, path, action)
+                break
+            except StepFailed as e:
+                if e.run_deadline:
+                    raise
+                if attempt >= retries:
+                    if retries:
+                        # At the end of the first line, before any stack.
+                        first, sep, rest = e.error["message"].partition("\n")
+                        e.error["message"] = (
+                            f"{first} (all {retries + 1} attempts of {path} "
+                            f"failed; retries={retries}. Raise retries to try "
+                            f"more times.){sep}{rest}")
+                    raise
+                # A retried container starts again: what its failed attempt
+                # recorded is dropped.
+                del self.errors[errors_before:]
+                home.clear()
+                home.update(saved)
+                attempt += 1
+                remaining = self.limits[0][0] - time.monotonic()
+                await asyncio.sleep(max(0.0, min(delay, remaining)))
+        if "as" in step and action != "for_each":
+            self.vars.set(step["as"], value)
+
+    async def _attempt(self, step, path, action):
+        if action in ("for_each", "if", "repeat"):
+            own = None
+            if "timeout_seconds" in step:
+                t = step["timeout_seconds"]
+                own = (time.monotonic() + t, path, t)
+                self.limits.append(own)
+            try:
+                return await getattr(self, "_" + action)(step, path)
+            finally:
+                if own is not None:
+                    self.limits.remove(own)
+        return await self._bounded(
+            step, path,
+            lambda deadline: self._act(step, path, action, deadline))
+
+    async def _bounded(self, step, path, act):
+        """Run one action under the earliest deadline in force: the step's
+        own (timeout_seconds, default 30), a container's, or the run's."""
+        t = step.get("timeout_seconds", DEFAULT_STEP_TIMEOUT)
+        limit = min([(time.monotonic() + t, path, t)] + self.limits,
+                    key=lambda x: x[0])
+        deadline = limit[0]
+        state.waiting(None)
+        try:
+            return await asyncio.wait_for(
+                act(deadline),
+                max(0.0, deadline - time.monotonic()) + GRACE_SECONDS)
+        except StepFailed:
+            raise
+        except (state.DeadlineExpired, asyncio.TimeoutError) as e:
+            detail = getattr(e, "detail", None) or (
+                state.current_call.waiting if state.current_call else None) \
+                or "the step did not finish"
+            raise await self._failed(
+                step, path, self._deadline_message(limit, path, detail),
+                run_deadline=limit[1] is None) from None
+        except Exception as e:
+            raise await self._failed(step, path, _message(e)) from None
+
+    async def _act(self, step, path, action, deadline):
+        sub = self.vars.substitute
+        nav = step.get("navigation_start_seconds", 0.3)
+        if action == "sleep":
+            seconds = step["sleep"]
+            remaining = deadline - time.monotonic()
+            if seconds > remaining:
+                await asyncio.sleep(max(0.0, remaining))
+                raise state.DeadlineExpired(
+                    f"the sleep of {_n(seconds)} s did not finish")
+            await asyncio.sleep(seconds)
+            return True
+        if action == "goto":
+            raw = step["goto"]
+            url = sub(raw)
+            # A URL from page data: only http and https (§4.4).
+            if url != raw and not url.startswith(("http://", "https://")):
+                raise actions.ActionError(
+                    f"goto {url!r} is not an http:// or https:// URL; it was "
+                    "not opened")
+            if state.browser is None:
+                final, _title = await self.env.open_browser(deadline, url)
+            else:
+                final, _title = await actions.navigate(deadline, url)
+            return final
+        if state.browser is None:
+            raise actions.ActionError(
+                "no browser is running; a goto step starts one")
+        if action == "wait_for":
+            return await actions.wait_for(deadline, sub(step["wait_for"]))
+        if action == "eval":
+            return await self._evaluate(step["eval"])
+        if action == "read":
+            selector = step["read"]
+            text, _url = await actions.read(
+                deadline, None if selector is None else sub(selector))
+            return text
+        if action == "click":
+            url, _title = await actions.click(deadline, sub(step["click"]),
+                                              nav)
+            return url
+        if action == "type":
+            length, _page = await actions.type_text(
+                deadline, sub(step["type"]), sub(step["value"]),
+                step.get("submit", False), nav)
+            return length
+        if action == "press":
+            key = zkeys.resolve_key(sub(step["press"]))
+            mask = zkeys.modifier_mask(step.get("modifiers"))
+            commands = zkeys.check_commands(step.get("commands"))
+            selector = step.get("selector")
+            url, _title = await actions.press(
+                deadline, key, mask, commands,
+                None if selector is None else sub(selector), nav)
+            return url
+        if action == "settle":
+            options = zsettle.check_settle(step["settle"])
+            if options.get("selector") is not None:
+                options = dict(options, selector=sub(options["selector"]))
+            notices = await actions.settle(
+                deadline, options,
+                step.get("timeout_seconds", DEFAULT_STEP_TIMEOUT),
+                skipped="the settle step stopped")
+            iteration = self.vars.iteration()
+            for notice in notices:
+                self.notices.append((path, iteration, notice))
+            return True
+        if action == "webmcp_call":
+            arguments = self.vars.substitute_arguments(
+                step.get("arguments", {}))
+            _url, output = await actions.webmcp_call(
+                deadline, step["webmcp_call"], arguments,
+                step.get("frame_id"), nav)
+            return output
+        if action == "webmcp_list":
+            _url, tools = await actions.webmcp_list(deadline)
+            return tools
+        if action == "screenshot":
+            selector = step.get("selector")
+            data = await actions.screenshot(
+                deadline, step.get("full_page", False),
+                None if selector is None else sub(selector))
+            target = step["screenshot"]
+            return str(self.env.save_screenshot(
+                None if target is None else sub(target),
+                step.get("overwrite", False), data))
+        raise AssertionError(action)
+
+    async def _evaluate(self, script):
+        bindings = {}
+        if _NAMES_VARS.search(script):
+            bindings["vars"] = self.vars.vars_object()
+        if _NAMES_LISTS.search(script):
+            bindings["lists"] = self.vars.lists_object()
+        json_text, _notice = await actions.evaluate(script, bindings)
+        return json.loads(json_text)
+
+    async def _condition(self, step, path, key):
+        """The JSON value of an if or until script; its failure is the
+        step's, its message prefixed with the key."""
+        try:
+            return await self._bounded(
+                step, path, lambda _d: self._evaluate(step[key]))
+        except StepFailed as e:
+            if not e.run_deadline:
+                e.error["message"] = f"{key}: {e.error['message']}"
+            raise
+
+    def _substitute_all(self, value):
+        if isinstance(value, str):
+            return self.vars.substitute(value)
+        if isinstance(value, dict):
+            return {k: self._substitute_all(x) for k, x in value.items()}
+        if isinstance(value, list):
+            return [self._substitute_all(x) for x in value]
+        return value
+
+    # -- containers --
+
+    async def _if(self, step, path):
+        value = await self._condition(step, path, "if")
+        branch = "then" if _truthy(value) else "else"
+        if branch in step:
+            await self._steps(step[branch], f"{path}.{branch}")
+        return value
+
+    async def _for_each(self, step, path):
+        source = step["for_each"]
+        if isinstance(source, list):
+            try:
+                items = self._substitute_all(source)
+            except VariableError as e:
+                raise await self._failed(step, path, str(e)) from None
+        else:
+            try:
+                items = self.vars.read(source)
+            except VariableError as e:
+                raise await self._failed(step, path, str(e)) from None
+            if not isinstance(items, list):
+                raise await self._failed(
+                    step, path, f'for_each "{source}" is {_kind(items)}, '
+                    "not a list")
+        on_error = step.get("on_error", "stop")
+        frame = self.vars.enter_loop(path)
+        try:
+            for i, item in enumerate(items):
+                self.vars.begin_iteration(frame, i, item)
+                self.iterations += 1
+                try:
+                    await self._steps(step["steps"], f"{path}.steps")
+                except StepFailed as e:
+                    if e.run_deadline or on_error == "stop":
+                        self.vars.end_iteration(frame)
+                        raise
+                    self.errors.append(e.error)
+                    self.vars.end_iteration(frame, discard=True)
+                    continue
+                self.vars.end_iteration(frame)
+        finally:
+            self.vars.exit_loop(frame)
+        return None
+
+    async def _repeat(self, step, path):
+        """Runs the steps, then until, which sees the iteration's values. A
+        failing until fails the repeat itself, whatever on_error says."""
+        limit = step.get("max_iterations", DEFAULT_MAX_ITERATIONS)
+        on_error = step.get("on_error", "stop")
+        frame = self.vars.enter_loop(path)
+        try:
+            for i in range(limit):
+                self.vars.begin_iteration(frame, i)
+                self.iterations += 1
+                discard = False
+                try:
+                    await self._steps(step["repeat"], f"{path}.repeat")
+                except StepFailed as e:
+                    if e.run_deadline or on_error == "stop":
+                        self.vars.end_iteration(frame)
+                        raise
+                    self.errors.append(e.error)
+                    discard = True
+                try:
+                    done = _truthy(await self._condition(step, path, "until"))
+                finally:
+                    self.vars.end_iteration(frame, discard=discard)
+                if done:
+                    return i + 1
+        finally:
+            self.vars.exit_loop(frame)
+        raise await self._failed(
+            step, path, f"repeat stopped at max_iterations ({limit}): until "
+            "was still not true. Raise max_iterations to allow more.")

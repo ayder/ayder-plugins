@@ -141,8 +141,9 @@ def write_replace(path, text):
 
 
 def _create(path, text):
-    """Create `path` exclusively in an existing folder and write `text`."""
-    data = text.encode("utf-8")
+    """Create `path` exclusively in an existing folder and write `text`
+    (str, as UTF-8, or bytes as they are)."""
+    data = text if isinstance(text, bytes) else text.encode("utf-8")
     flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
     fd = os.open(path, flags, 0o600)
     try:

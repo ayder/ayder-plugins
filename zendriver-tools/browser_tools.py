@@ -10,6 +10,8 @@ import datetime
 import functools
 import json
 import time
+from pathlib import Path
+from types import SimpleNamespace
 
 from ayder_cli.core.result import ToolError, ToolSuccess
 
@@ -20,11 +22,12 @@ import zendriver_tools_files as zf
 import zendriver_tools_keys as zkeys
 import zendriver_tools_process as process
 import zendriver_tools_profiles as profiles
+import zendriver_tools_runner as zr
 import zendriver_tools_settle as zsettle
 import zendriver_tools_state as state
 import zendriver_tools_validation as v
-from zendriver_tools_format import (format_eval, format_read, format_saved,
-                                    untrusted_line)
+from zendriver_tools_format import (RUN_HEADER, format_eval, format_read,
+                                    format_saved, untrusted_line)
 
 
 def page_line(url, title):
@@ -60,7 +63,7 @@ def _save_path(save_to, project_ctx, save_in_project=False, overwrite=False,
 
 
 def _deliver(fmt, url, payload, max_chars, save_path, project_ctx, tool,
-             note=None, overwrite=False, preview_chars=500):
+             note=None, overwrite=False, preview_chars=500, header=None):
     """The tool's output for a payload: written to save_path when given,
     otherwise fmt (format_eval or format_read) under max_chars. A payload
     over max_chars is first spilled whole to a new file named in the notice
@@ -68,6 +71,7 @@ def _deliver(fmt, url, payload, max_chars, save_path, project_ctx, tool,
     write that fails after the call adds the error and falls back to the
     inline output with its spill, so the result of a call that ran is
     never dropped (spec §3.1, review H1)."""
+    extra = {"header": header} if header else {}
     if save_path is not None:
         try:
             write = zf.write_replace if overwrite else zf.write_new
@@ -77,17 +81,18 @@ def _deliver(fmt, url, payload, max_chars, save_path, project_ctx, tool,
             note = failed if note is None else f"{failed}\n{note}"
         else:
             return format_saved(url, payload, save_path, chars, nbytes,
-                                preview_chars, note=note)
+                                preview_chars, note=note, **extra)
     if len(payload) <= max_chars or project_ctx is None:
-        return fmt(url, payload, max_chars, note=note)
+        return fmt(url, payload, max_chars, note=note, **extra)
     ext = "txt" if fmt is format_read else "json"
     try:
         spill = zf.write_spill(project_ctx, tool, ext, payload,
                                datetime.datetime.now())
     except (OSError, zf.SaveRefused) as e:
         err = getattr(e, "strerror", None) or str(e)
-        return fmt(url, payload, max_chars, note=note, spill_error=err)
-    return fmt(url, payload, max_chars, note=note, spill=spill)
+        return fmt(url, payload, max_chars, note=note, spill_error=err,
+                   **extra)
+    return fmt(url, payload, max_chars, note=note, spill=spill, **extra)
 
 
 def _missing_driver(exc):
@@ -466,3 +471,182 @@ def browser_webmcp_call(name, arguments=None, frame_id=None, max_chars=20000,
         format_eval, url, json.dumps(output, ensure_ascii=False),
         max_chars, save_path, project_ctx, "browser_webmcp_call",
         overwrite=overwrite, preview_chars=preview_chars))
+
+
+# -- browser_run (F2, spec §4.5–4.6) ------------------------------------------
+
+RUN_MARGIN_SECONDS = 5   # run_call's margin past the run's own deadline
+
+
+def _load_script(script, script_path):
+    """The script object from `script` or the file at `script_path` (which
+    ayder resolved inside the project). Raises v.ValidationError."""
+    if (script is None) == (script_path is None):
+        raise v.ValidationError(
+            "pass exactly one of script (the steps as a JSON object) and "
+            "script_path (a JSON file of the steps)")
+    if script_path is not None:
+        v.require_str(script_path, "script_path")
+        try:
+            text = Path(script_path).read_text(encoding="utf-8")
+        except OSError as e:
+            raise v.ValidationError(
+                f"script_path {script_path} could not be read: "
+                f"{e.strerror or e}") from None
+        where = f"script_path {script_path}"
+    elif isinstance(script, str):
+        # Some models send the object as JSON text.
+        text, where = script, "script"
+    else:
+        return script
+    try:
+        return json.loads(text)
+    except json.JSONDecodeError as e:
+        raise v.ValidationError(
+            f"{where} is not valid JSON: {e.msg} (line {e.lineno}, column "
+            f"{e.colno})") from None
+
+
+def _screenshot_saver(project_ctx, in_project):
+    def save(path, overwrite, data):
+        if path is None:
+            return zf.write_spill(project_ctx, "screenshot", "png", data,
+                                  datetime.datetime.now())
+        target = zf.resolve_save_path(path, project_ctx, in_project,
+                                      overwrite)
+        write = zf.write_replace if overwrite else zf.write_new
+        write(target, data)
+        return target
+    return save
+
+
+def _literal_screenshots(steps):
+    for step in steps:
+        if isinstance(step.get("screenshot"), str) \
+                and "${" not in step["screenshot"]:
+            yield step
+        for key in ("steps", "then", "else", "repeat"):
+            if isinstance(step.get(key), list):
+                yield from _literal_screenshots(step[key])
+
+
+def _run_notes(runner, started):
+    """The lines after the run's header: the start notice, the error count
+    (M16) and the settle notices, each once per step with the iterations
+    it came in."""
+    notes = []
+    if started:
+        notes.append(STARTED_NOTICE)
+    if runner.errors:
+        n = runner.iterations
+        notes.append(f"{len(runner.errors)} of {n} iteration"
+                     f"{'' if n == 1 else 's'} failed; see errors.")
+    seen = {}
+    for path, iteration, notice in runner.notices:
+        seen.setdefault((path, notice), []).append(iteration)
+    for (path, notice), iterations in seen.items():
+        if iterations == [None]:
+            notes.append(f"{path}: {notice}")
+        else:
+            count = len(iterations)
+            notes.append(f"{path}: {notice} (in {count} iteration"
+                         f"{'' if count == 1 else 's'})")
+    return "\n".join(notes) if notes else None
+
+
+def _failure_text(error):
+    where = error["step"]
+    if error.get("name"):
+        where += f" ({error['name']})"
+    if error.get("iteration") is not None:
+        where += f", iteration {error['iteration']}"
+    if error.get("url"):
+        where += f", on {error['url']}"
+    return f"browser_run stopped at {where}: {error['message']}"
+
+
+def browser_run(script=None, script_path=None, max_chars=20000,
+                timeout_seconds=60, save_to=None, save_in_project=False,
+                overwrite=False, preview_chars=500, project_ctx=None):
+    """Run a JSON step script in one call (F2, spec §4)."""
+    try:
+        v.check_timeout(timeout_seconds)
+        v.check_max_chars(max_chars)
+        steps = zr.validate(_load_script(script, script_path))
+        if state.browser is None:
+            first = steps["steps"][0]
+            if "goto" not in first:
+                raise v.ValidationError(
+                    "no browser is running, so the script's first step must "
+                    "be a goto, which starts one with browser_open's "
+                    "defaults (or call browser_open first)")
+            if "${" in first["goto"]:
+                raise v.ValidationError(
+                    "no browser is running, so the first goto, which starts "
+                    "one, needs a literal URL")
+        save_path = _save_path(save_to, project_ctx, save_in_project,
+                               overwrite, preview_chars)
+        # A literal screenshot path is checked before anything runs, as
+        # save_to is (spec §3.1).
+        for step in _literal_screenshots(steps["steps"]):
+            zf.resolve_save_path(step["screenshot"], project_ctx,
+                                 save_in_project, step.get("overwrite", False))
+    except _INVALID as e:
+        return _err(e)
+    deadline = time.monotonic() + timeout_seconds
+    env = SimpleNamespace(
+        save_screenshot=_screenshot_saver(project_ctx, save_in_project))
+    started = [False]
+
+    async def work(ctx):
+        if state.browser is None:
+            # Start Chrome with browser_open's defaults; the first goto then
+            # navigates as any goto. Once started, a failing step no longer
+            # counts as a failed launch: the browser stays for the agent to
+            # inspect (spec §4.6, M4).
+            await zb.launch(ctx, steps["steps"][0]["goto"])
+            ctx.launch_began = False
+            started[0] = True
+        runner = zr.Runner(steps, deadline, timeout_seconds, env)
+        return runner, await runner.run()
+
+    try:
+        runner, output = state.run_call(
+            work, timeout_s=timeout_seconds + RUN_MARGIN_SECONDS,
+            startup=state.browser is None, cleanup=process.cleanup_launch)
+    except Exception as e:
+        return _map_error(e)
+    payload = json.dumps(output, ensure_ascii=False)
+    notes = _run_notes(runner, started[0])
+    if output["error"] is None:
+        return ToolSuccess(_deliver(
+            format_eval, None, payload, max_chars, save_path, project_ctx,
+            "browser_run", note=notes, overwrite=overwrite,
+            preview_chars=preview_chars, header=RUN_HEADER))
+    # On failure the partial output is always written to a file: save_to,
+    # or a spill file (spec §4.5).
+    lines = [RUN_HEADER] + ([notes] if notes else [])
+    lines.append(_failure_text(output["error"]))
+    try:
+        if save_path is not None:
+            write = zf.write_replace if overwrite else zf.write_new
+            write(save_path, payload)
+            where = save_path
+        elif project_ctx is not None:
+            where = zf.write_spill(project_ctx, "browser_run", "json",
+                                   payload, datetime.datetime.now())
+        else:
+            where = None
+    except (OSError, zf.SaveRefused) as e:
+        lines.append(f"[The partial output could not be saved: "
+                     f"{getattr(e, 'strerror', None) or e}. It follows.]")
+        lines.append(payload)
+    else:
+        if where is None:
+            lines.append("[No project context to save the partial output "
+                         "in; it follows.]")
+            lines.append(payload)
+        else:
+            lines.append(f"[The partial output (vars collected so far, "
+                         f"errors, error) is in {where}.]")
+    return ToolError("\n".join(lines), "execution")

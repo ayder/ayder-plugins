@@ -1,0 +1,20 @@
+<!doctype html>
+<html>
+<head><title>Item</title></head>
+<body>
+<!-- Item n of three. Item 2 has no price, so a step waiting for one fails
+     there. Each item links to the next one. -->
+<h1 id="name"></h1>
+<p class="price"></p>
+<a id="next">next</a>
+<script>
+const n = Number(new URLSearchParams(location.search).get("n"));
+document.title = "Item " + n;
+document.getElementById("name").textContent = "Item " + n;
+const price = document.querySelector(".price");
+if (n === 2) price.remove(); else price.textContent = String(n * 10);
+const next = document.getElementById("next");
+if (n < 3) next.href = "run_item.html?n=" + (n + 1); else next.remove();
+</script>
+</body>
+</html>

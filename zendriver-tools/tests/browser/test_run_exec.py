@@ -669,3 +669,18 @@ def test_a_lost_browser_ends_a_long_sleep_at_once(fixture_server, pctx):
     assert partial["vars"] == {"x": 1}
     assert "browser_run stopped at steps[1] (long): Chrome is no longer " \
         "running" in text
+
+
+def test_an_eval_that_stores_no_value_says_so(fixture_server, pctx):
+    """Review L3: browser_eval's notice, in the run's notices with the
+    step path, instead of a silent null."""
+    out, notes = _ok(_run(pctx, [
+        {"goto": f"{fixture_server}/run_list.html"},
+        {"name": "plan", "as": "plan", "eval": "const x = [1, 2];"},
+        {"eval": "const y = 1;"}]))
+    notice = ("[The script's last statement has no value; end it with an "
+              "expression to return one.]")
+    assert out["vars"] == {"plan": None}
+    assert out["notices"] == [{"step": "steps[1]", "name": "plan",
+                               "notice": notice, "iterations": None}]
+    assert notes[-1] == f"steps[1]: {notice}"

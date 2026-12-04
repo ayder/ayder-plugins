@@ -1076,7 +1076,12 @@ class Runner:
         if action == "wait_for":
             return await actions.wait_for(deadline, sub(step["wait_for"]))
         if action == "eval":
-            return await self._evaluate(step["eval"])
+            value, notice = await self._evaluate(step["eval"])
+            # A step that stores a value but whose script ends with no
+            # value: say so, as browser_eval does (review L3).
+            if notice is not None and "as" in step:
+                self._notice(step, path, notice)
+            return value
         if action == "read":
             selector = step["read"]
             text, _url = await actions.read(
@@ -1138,15 +1143,21 @@ class Runner:
             bindings["vars"] = self.vars.vars_object()
         if _NAMES_LISTS.search(script):
             bindings["lists"] = self.vars.lists_object()
-        json_text, _notice = await actions.evaluate(script, bindings)
-        return json.loads(json_text)
+        json_text, notice = await actions.evaluate(script, bindings)
+        return json.loads(json_text), notice
+
+    @staticmethod
+    async def _value(evaluation):
+        value, _notice = await evaluation
+        return value
 
     async def _condition(self, step, path, key):
         """The JSON value of an if or until script; its failure is the
         step's, its message prefixed with the key."""
         try:
             return await self._bounded(
-                step, path, lambda _d: self._evaluate(step[key]))
+                step, path,
+                lambda _d: self._value(self._evaluate(step[key])))
         except StepFailed as e:
             if e.ends is None or e.ends == path:
                 e.error["message"] = f"{key}: {e.error['message']}"

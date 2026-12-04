@@ -16,10 +16,15 @@ NO_VALUE = ("[The script's last statement has no value; end it with an "
             "expression to return one.]")
 
 
-@pytest.fixture
-def page(fixture_server):
+@pytest.fixture(params=[True, False], ids=["capture-on", "capture-off"])
+def page(fixture_server, request):
+    """Every test runs with console capture on and off: the Runtime domain
+    is enabled only while capture is on (D25), and the loopback fixtures
+    would otherwise always run with it on (advice 2, F2)."""
     url = fixture_server + "/eval.html"
-    assert isinstance(bt.browser_open(url=url), ToolSuccess)
+    assert isinstance(bt.browser_open(url=url, console=request.param),
+                      ToolSuccess)
+    assert state.console_capture is request.param
     return url
 
 
@@ -164,12 +169,27 @@ def test_statements_work_with_console_capture_off(fixture_server):
     assert "line 2, column 11" in _fails("const a = 1;\nconst b = ;\na")
 
 
-def test_a_thrown_syntax_error_is_a_runtime_error(page):
-    msg = _fails("throw new SyntaxError('thrown-x')")
-    assert "read as" not in msg
-    assert msg.startswith("eval failed: SyntaxError: thrown-x")
-    msg = _fails("JSON.parse('{')")
-    assert "read as" not in msg and "JSON" in msg
+@pytest.mark.parametrize("script, start", [
+    ("JSON.parse('{')", "eval failed: SyntaxError: "),
+    ("throw new SyntaxError('thrown-x')", "eval failed: SyntaxError: thrown-x"),
+    ("new RegExp('(')", "eval failed: SyntaxError: Invalid regular expression"),
+    ("const r = await fetch(location.href);\nawait r.json()",
+     "eval failed: SyntaxError: "),
+    ("null.x", "eval failed: TypeError: "),
+])
+def test_runtime_errors_are_never_read_as_syntax_errors(page, script, start):
+    """Advice 2, F1: a SyntaxError raised while the script runs (with or
+    without a stack trace) is a runtime error, never "read as …"."""
+    _js("window.__n = 0")
+    msg = _fails("window.__n++;\n" + script)
+    assert "read as" not in msg, msg
+    assert msg.startswith(start), msg
+    assert _js("window.__n") == 1                  # it ran, once
+
+
+def test_runtime_error_stack_names_the_agents_line(page):
+    msg = _fails("const a = 1;\nthrow new Error('boom')")
+    assert "browser_eval:2:" in msg, msg
 
 
 def test_script_ending_in_a_line_comment(page):

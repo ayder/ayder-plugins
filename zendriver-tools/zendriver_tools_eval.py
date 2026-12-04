@@ -32,11 +32,17 @@ zendriver is not imported here: the cdp module is passed in, and the module
 imports nothing from ayder_cli.
 """
 import json
+import re
 
 NO_VALUE = ("[The script's last statement has no value; end it with an "
             "expression to return one.]")
 
 DESCRIPTION_CHARS = 200
+
+# Names the evaluated script in stack traces; its frames are renumbered to
+# the agent's lines (the wrap's first line is not the agent's).
+SOURCE_URL = "browser_eval"
+_FRAME = re.compile(re.escape(SOURCE_URL) + r":(\d+):(\d+)")
 
 # Awaits the kept value, then returns [kind, text]: "json" with the
 # JSON.stringify text, "text" with a descriptive JSON string for a top-level
@@ -107,8 +113,11 @@ class EvalFailed(Exception):
 def _description(exc):
     obj = getattr(exc, "exception", None)
     if obj is not None and getattr(obj, "description", None):
-        return obj.description
-    return exc.text or "unknown error"
+        text = obj.description
+    else:
+        text = exc.text or "unknown error"
+    return _FRAME.sub(
+        lambda m: f"{SOURCE_URL}:{int(m.group(1)) - 1}:{m.group(2)}", text)
 
 
 def _syntax_error(exc, form):
@@ -123,11 +132,16 @@ def _syntax_error(exc, form):
 
 
 def _is_parse_error(exc):
-    """A parse error carries no stack trace; a thrown SyntaxError (such as
-    JSON.parse's) does (step 1.1 probe)."""
+    """A parse error is a SyntaxError with no stack trace that carries its
+    position in the wrapped source, whose first line is the wrap's own, so
+    its line is at least 1. A SyntaxError raised while the script runs is
+    not one: with capture on it has a stack trace, and without one (Chrome
+    attaches stack traces only while the Runtime domain is enabled, and a
+    rejection made in native code never has one) REPL mode reports it at
+    line 0, column 0 (advice 2, F1)."""
     obj = getattr(exc, "exception", None)
     return (obj is not None and obj.class_name == "SyntaxError"
-            and exc.stack_trace is None)
+            and exc.stack_trace is None and exc.line_number >= 1)
 
 
 async def _compiles(tab, cdp, source):
@@ -167,6 +181,7 @@ async def evaluate(tab, cdp, script):
                 "SyntaxError (read as statements): a closing bracket ends the "
                 "script early; nothing ran")
         form, source = "statements", "{\n" + script + "\n}"
+    source += "\n//# sourceURL=" + SOURCE_URL
     ro, exc = await tab.send(cdp.runtime.evaluate(
         expression=source, repl_mode=True, await_promise=True,
         user_gesture=True, allow_unsafe_eval_blocked_by_csp=True))

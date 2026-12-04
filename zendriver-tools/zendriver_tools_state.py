@@ -45,6 +45,29 @@ class DeadlineExpired(Exception):
     pass
 
 
+def clear_browser():
+    """Forget the browser and everything its start recorded: the next
+    browser_open starts a fresh one. Called once its process is reaped, by
+    the normal close and by the clean-up of a launch that failed."""
+    global browser, handle, profile_dir, profile_kind, headless_setting, tab
+    global console_auto, console_capture, webmcp_setting, device_setting
+    global webmcp_response_event
+    browser = None
+    handle = None
+    profile_dir = None
+    profile_kind = None
+    headless_setting = None
+    tab = None
+    console_buffer.clear()
+    console_auto = True
+    console_capture = False
+    webmcp_setting = None
+    device_setting = None
+    webmcp_tools.clear()
+    webmcp_responses.clear()
+    webmcp_response_event = None
+
+
 class CallCtx:
     """Per-call record. Cleanup reads ONLY this record, so a queued or
     reused-browser call can never clean up an existing browser."""

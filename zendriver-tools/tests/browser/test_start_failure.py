@@ -32,3 +32,42 @@ def test_failed_start_cleanup_and_retry(fixture_server, tmp_path, monkeypatch):
     r = bt.browser_open(url=fixture_server + "/page.html")
     assert isinstance(r, ToolSuccess), r
     assert state.browser is not None and state.handle.poll() is None
+
+
+def _chrome_children():
+    """PIDs of Chrome processes this test process launched (live ones only:
+    a reaped child is gone from the table, an unreaped one shows as defunct)."""
+    import subprocess
+    out = subprocess.run(["ps", "-A", "-o", "pid=,ppid=,stat=,command="],
+                         capture_output=True, text=True).stdout
+    pids = set()
+    for line in out.splitlines():
+        parts = line.split(None, 3)
+        if len(parts) == 4 and parts[1] == str(os.getpid()) \
+                and "--user-data-dir" in parts[3]:
+            pids.add((int(parts[0]), parts[2]))
+    return pids
+
+
+def test_first_open_timeout_leaves_no_dead_browser(fixture_server):
+    """X1 / AC-7b: Chrome started, the first navigation never finishes. The
+    failed open leaves no browser in state, so the next open starts a fresh
+    one; the dead Chrome is gone."""
+    before = set(glob.glob(os.path.join(tempfile.gettempdir(), "ayder-zendriver-*")))
+    t0 = time.monotonic()
+    r = bt.browser_open(url=fixture_server + "/__hang", timeout_seconds=3)
+    assert isinstance(r, ToolError), r
+    assert time.monotonic() - t0 < 13
+    assert state.browser is None and state.tab is None
+    assert state.handle is None and state.profile_dir is None
+    assert state.profile_kind is None and state.headless_setting is None
+    assert state.webmcp_setting is None and state.device_setting is None
+    assert not state.webmcp_tools and not state.console_buffer
+    assert state.console_auto is True and state.console_capture is False
+    assert _chrome_children() == set()   # the dead Chrome was reaped
+    after = set(glob.glob(os.path.join(tempfile.gettempdir(), "ayder-zendriver-*")))
+    assert after - before == set()       # throwaway profile deleted
+    r = bt.browser_open(url=fixture_server + "/page.html")
+    assert isinstance(r, ToolSuccess), r
+    assert state.browser is not None and state.handle.poll() is None
+    assert {pid for pid, _ in _chrome_children()} == {state.handle.pid}

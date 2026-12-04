@@ -266,20 +266,7 @@ def close_worker(b, handle, directory, throwaway, end):
         reaped = handle is None or handle.poll() is not None
         if throwaway and reaped and directory is not None:
             shutil.rmtree(directory, ignore_errors=True)
-        state.browser = None
-        state.handle = None
-        state.profile_dir = None
-        state.profile_kind = None
-        state.headless_setting = None
-        state.tab = None
-        state.console_buffer.clear()
-        state.console_auto = True
-        state.console_capture = False
-        state.webmcp_setting = None
-        state.device_setting = None
-        state.webmcp_tools.clear()
-        state.webmcp_responses.clear()
-        state.webmcp_response_event = None
+        state.clear_browser()
 
 
 def webmcp_flags(webmcp):

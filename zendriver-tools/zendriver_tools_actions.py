@@ -434,6 +434,9 @@ async def webmcp_call(deadline, name, arguments, frame_id=None,
     zwebmcp.register_parser()
 
     async def call():
+        # The call goes out now (D50 amended, final re-check N4): a tab
+        # that closes from here on closed because of it.
+        state.action_sent("WebMCP call")
         try:
             resp = await state.tab.send(
                 zwebmcp.invoke_tool(fid, name, arguments))

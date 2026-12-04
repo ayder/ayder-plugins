@@ -11,6 +11,17 @@
   <input id="q" type="text">
 </form>
 <script>
+// A page tool that closes its tab, as a sign-in page's tool might
+// (D50 amended, final re-check N4).
+document.modelContext.registerTool({
+  name: "finish", description: "Finishes and closes this popup.",
+  inputSchema: {type: "object", properties: {}},
+  execute: () => {
+    count("__finished");
+    window.close();
+    return {content: [{type: "text", text: "finished"}]};
+  },
+});
 // Counted in the opener while it is open; a closed opener counts nothing,
 // and the popup still closes.
 function count(name, sent) {

@@ -712,6 +712,30 @@ def test_an_until_its_tab_closed_under_stops_the_run(fixture_server,
     assert _value("window.__go || 0") == 0
 
 
+def test_a_webmcp_call_that_closes_its_tab_succeeds(fixture_server):
+    """Final re-check N4: a page tool whose execute closes its tab."""
+    _on_done(fixture_server)
+    r = bt.browser_webmcp_call(name="finish", arguments={})
+    assert _ok(r) == ("[The WebMCP call was sent; tab t2 then closed; the "
+                      "current tab is now t1.]")
+    assert _value("[location.pathname, window.__finished]") == [
+        "/tabs_opener.html", 1]
+
+
+def test_a_run_goes_on_in_the_opener_after_a_webmcp_call(fixture_server,
+                                                         tmp_path):
+    _on_done(fixture_server)
+    script = {"steps": [{"webmcp_call": "finish", "arguments": {}},
+                        {"eval": "[window.__finished, location.pathname]",
+                         "as": "seen"}]}
+    out = _run_ok(bt.browser_run(script=script,
+                                 project_ctx=_project(tmp_path)))
+    assert out["vars"]["seen"] == [1, "/tabs_opener.html"]
+    assert [n["notice"] for n in out["notices"]] == [
+        "[The WebMCP call was sent; tab t2 then closed; the current tab is "
+        "now t1.]"]
+
+
 def _run_ok(r):
     """A run's output object: the last line of a success, after the
     untrusted line and any notes."""

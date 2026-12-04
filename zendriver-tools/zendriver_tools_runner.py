@@ -858,7 +858,9 @@ class Runner:
         self.env = env
         self.errors = []
         self.notices = []    # the output's notices, once per step and text
-        self.iterations = 0  # loop iterations run, for the error count
+        # Iterations of loops under on_error continue, the only ones whose
+        # failures are recorded: the M in "N of M iterations failed" (L7).
+        self.iterations = 0
         # The deadlines in force, as (time, step path or None for the run,
         # timeout_seconds): the run's, then each container step's own.
         self.limits = [(deadline, None, timeout_seconds)]
@@ -966,6 +968,7 @@ class Runner:
         while True:
             await self._check_start(step, path)
             errors_before = len(self.errors)
+            iterations_before = self.iterations
             home = self.vars.home()
             saved = dict(home)
             try:
@@ -988,6 +991,7 @@ class Runner:
                 # A retried container starts again: what its failed attempt
                 # recorded is dropped.
                 del self.errors[errors_before:]
+                self.iterations = iterations_before
                 home.clear()
                 home.update(saved)
                 attempt += 1
@@ -1219,7 +1223,8 @@ class Runner:
         try:
             for i, item in enumerate(items):
                 self.vars.begin_iteration(frame, i, item)
-                self.iterations += 1
+                if on_error == "continue":
+                    self.iterations += 1
                 try:
                     await self._steps(step["steps"], f"{path}.steps")
                 except StepFailed as e:
@@ -1243,7 +1248,8 @@ class Runner:
         try:
             for i in range(limit):
                 self.vars.begin_iteration(frame, i)
-                self.iterations += 1
+                if on_error == "continue":
+                    self.iterations += 1
                 discard = False
                 try:
                     await self._steps(step["repeat"], f"{path}.repeat")

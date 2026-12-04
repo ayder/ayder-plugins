@@ -733,3 +733,32 @@ def test_until_sees_the_iteration_that_just_finished(fixture_server, pctx):
          "on_error": "continue", "until": "lists.n.length === 3"}]))
     assert out["vars"]["n"] == [1, None, 3]
     assert notes[-1] == "1 of 3 iterations failed; see errors."
+
+
+@pytest.mark.parametrize("script, line", [
+    # 2 categories x 3 items, continue on the inner loop: 6.
+    ([{"for_each": ["a", "b"], "as": "cat", "steps": [
+        {"for_each": [1, 2, 3], "as": "n", "on_error": "continue", "steps": [
+            {"eval": "if (vars.n === 2) throw new Error('x'); 1"}]}]}],
+     "2 of 6 iterations failed; see errors."),
+    # 2 outer continue iterations with 2 inner (stop) each: 2.
+    ([{"for_each": [1, 2], "as": "cat", "on_error": "continue", "steps": [
+        {"for_each": [1, 2], "as": "n", "steps": [
+            {"eval": "if (vars.cat === 2) throw new Error('x'); 1"}]}]}],
+     "1 of 2 iterations failed; see errors."),
+    # A repeat that ran once after two retried attempts: 1.
+    ([{"repeat": [{"eval": "throw new Error('x')"}], "on_error": "continue",
+       "retries": 2, "retry_delay_seconds": 0,
+       "until": "const k = Number(sessionStorage.getItem('u') || 0) + 1;"
+                "sessionStorage.setItem('u', String(k));"
+                "if (k < 3) throw new Error('not yet'); true"}],
+     "1 of 1 iteration failed; see errors."),
+])
+def test_the_count_line_counts_continue_iterations(fixture_server, pctx,
+                                                   script, line):
+    """Review L7: M counts only the iterations of loops under on_error
+    continue, and not those of retried attempts."""
+    _out, notes = _ok(_run(pctx, [
+        {"goto": f"{fixture_server}/run_list.html"},
+        {"eval": "sessionStorage.clear()"}] + script))
+    assert notes[-1] == line

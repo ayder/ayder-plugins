@@ -215,6 +215,10 @@ def browser_open(url, profile=None, headless=None, console=None, webmcp=None,
     except v.ValidationError as e:
         return _err(e)
     lost = _forget_lost_browser()
+    # console_max_entries on a running browser, for the tab it already
+    # has: it applies to tabs opened later only (review L2).
+    later_only = (console_max_entries is not None and not new_tab
+                  and state.browser is not None)
     opened = {}
     try:
         final_url, title, kind = state.run_call(
@@ -236,6 +240,12 @@ def browser_open(url, profile=None, headless=None, console=None, webmcp=None,
         return r
     note = ("" if lost is None else f"[Chrome was no longer running (exit "
             f"code {lost}); started a new browser.]\n")
+    ts = state.current()
+    if later_only and ts is not None:
+        note += (f"[console_max_entries={console_max_entries} applies to tabs "
+                 f"opened from now on; this tab keeps its last "
+                 f"{ts.console_buffer.maxlen} entries. Open a tab with "
+                 f"new_tab=true to use it here.]\n")
     return ToolSuccess(f"{untrusted_line(final_url)}\n{note}"
                        f"{state.current_tab_id()} | {final_url} | {title} | "
                        f"{kind}")

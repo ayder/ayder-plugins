@@ -188,3 +188,19 @@ def test_a_refused_browser_open_leaves_console_max_entries(fixture_server):
     # first-script-marker and m1..m10: all 11 kept, none dropped.
     lines = _flood(10)
     assert lines[1] == f"--- {url}" and len(lines) == 2 + 11
+
+
+def test_console_max_entries_on_a_running_browser_says_it_applies_later(
+        fixture_server):
+    """Phase 4 review L2: the tab already open keeps its limit."""
+    url = fixture_server + "/page.html"
+    assert isinstance(bt.browser_open(url=url, console=True), ToolSuccess)
+    r = bt.browser_open(url=url, console_max_entries=5)
+    assert str(r).split("\n") == [
+        untrusted_line(url),
+        "[console_max_entries=5 applies to tabs opened from now on; this tab "
+        "keeps its last 500 entries. Open a tab with new_tab=true to use it "
+        "here.]",
+        f"t1 | {url} | Fixture Page | throwaway"]
+    assert isinstance(bt.browser_open(url=url, new_tab=True), ToolSuccess)
+    assert _flood(10)[1] == _notice(6, 5)

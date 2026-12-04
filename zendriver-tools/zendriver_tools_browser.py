@@ -103,7 +103,7 @@ async def settle_replay(deadline):
             return
 
 
-async def setup_tab(tab, capture):
+async def setup_tab(tab, capture, discard=True):
     """Lifecycle events always; capture only when requested. Both armed BEFORE
     the first navigation. Page/lifecycle are independent of capture (D-5).
 
@@ -116,7 +116,7 @@ async def setup_tab(tab, capture):
     await tab.send(cdp.page.set_lifecycle_events_enabled(True))
     await tab.send(cdp.emulation.set_focus_emulation_enabled(True))
     if capture:
-        await enable_capture(tab, discard=True)
+        await enable_capture(tab, discard=discard)
 
 
 async def navigate_and_wait(tab, url, deadline):
@@ -608,9 +608,9 @@ async def activate(ts):
 
 
 async def sync_tabs():
-    """Check the tabs against Chrome's targets, so a tab that closed is no
-    longer listed (spec §8.1: listing is up to date). Returns the page
-    targets' info by target id."""
+    """Check the tabs against Chrome's targets, so a tab that just opened or
+    closed is listed correctly (spec §8.1: listing is up to date). Returns
+    the page targets' info by target id."""
     from zendriver import cdp
     infos = await state.browser.connection.send(cdp.target.get_targets())
     pages = {i.target_id: i for i in infos if i.type_ == "page"}
@@ -619,7 +619,70 @@ async def sync_tabs():
             now = state.remove_tab(ts)
             if now is not None:
                 await activate(now)
+    for info in pages.values():
+        await adopt(info)
     return pages
+
+
+# Tabs this plugin is creating (new_tab_work): their Target.targetCreated
+# is theirs to register, not the page-opened-tab handler's.
+_creating = 0
+_adopting = {}          # target id -> the task registering that tab
+
+
+def _known(target_id):
+    return any(ts.tab.target_id == target_id for ts in state.tabs.values())
+
+
+async def _on_target_created(event):
+    """A tab appeared that this plugin did not create: one the page opened
+    (target=_blank, window.open), or one the user opened in a visible
+    window (spec §8.1, U4)."""
+    info = event.target_info
+    if info.type_ != "page" or (_creating and not info.opener_id):
+        return
+    try:
+        await adopt(info)
+    except Exception:
+        pass   # the browser may be stopping; browser_tabs reconciles
+
+
+async def adopt(info):
+    """Register a page target that has no tab yet, once, however many
+    callers ask (the handler and browser_tabs's reconcile)."""
+    if state.browser is None or _known(info.target_id):
+        return
+    task = _adopting.get(info.target_id)
+    if task is None:
+        task = asyncio.ensure_future(_adopt(info))
+        _adopting[info.target_id] = task
+        task.add_done_callback(
+            lambda _t, tid=info.target_id: _adopting.pop(tid, None))
+    await asyncio.shield(task)
+
+
+async def _adopt(info):
+    """Register the tab under the next id and set it up as soon as it
+    appears. Its capture follows the opener's setting (U7), since its URL
+    may still be empty; entries it logged before this are replayed, not
+    discarded. WebMCP's enable replays its tools, and mobile emulation
+    applies from its next navigation. Chrome brings a new tab to the
+    front, so the current tab is brought back (U4)."""
+    tab = await state.browser._get_tab(info.target_id)
+    if _known(info.target_id):
+        return
+    opener = next((ts for ts in state.tabs.values()
+                   if ts.tab.target_id == info.opener_id), None)
+    source = opener or state.current()
+    capture = source.console_capture if source is not None else False
+    ts = state.add_tab(tab, capture)
+    await setup_tab(tab, capture, discard=False)
+    await setup_device(tab, state.device_setting)
+    if state.webmcp_setting:
+        await setup_webmcp(tab)
+    current = state.current()
+    if current is not None and current is not ts:
+        await activate(current)
 
 
 async def stop_browser(deadline):
@@ -658,11 +721,17 @@ async def new_tab_work(ctx, url, profile=None, headless=None, console=None,
     from zendriver import cdp
     _check_options(profile, headless, webmcp, device)
     capture = _capture_for(url, console)
+    global _creating
     b = state.browser
     state.waiting("the new tab did not open")
-    target_id = await b.connection.send(cdp.target.create_target("about:blank"))
-    tab = await b._get_tab(target_id)
-    ts = state.add_tab(tab, capture)
+    _creating += 1
+    try:
+        target_id = await b.connection.send(
+            cdp.target.create_target("about:blank"))
+        tab = await b._get_tab(target_id)
+        ts = state.add_tab(tab, capture)
+    finally:
+        _creating -= 1
     await setup_tab(tab, capture)
     await setup_device(tab, state.device_setting)
     if state.webmcp_setting:
@@ -729,6 +798,9 @@ async def _launch(ctx, url, profile, headless, console, webmcp, device):
             await asyncio.sleep(0.05)
     ts = state.add_tab(tab, capture)
     state.current_id = ts.id
+    # Tabs the page opens are registered as they appear (spec §8.1).
+    from zendriver import cdp
+    b.connection.add_handler(cdp.target.TargetCreated, _on_target_created)
     await setup_tab(tab, capture)
     await setup_device(tab, state.device_setting)
     if state.webmcp_setting:

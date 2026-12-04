@@ -1,0 +1,15 @@
+<!doctype html>
+<html>
+<head><title>Tab Opener</title></head>
+<body>
+<!-- Tabs the page opens (spec §8.1): a target=_blank link (noopener by
+     default), one with rel=opener, window.open, a page that logs, and a
+     popup that closes itself. -->
+<h1>Tab Opener</h1>
+<a id="blank" href="page.html" target="_blank">blank</a>
+<a id="opener" href="search.html" target="_blank" rel="opener">opener</a>
+<button id="open" onclick="window.open('webmcp_instant.html')">open</button>
+<a id="marker" href="console_marker.html?m=popup" target="_blank">marker</a>
+<button id="popup" onclick="window.open('tabs_popup.html')">popup</button>
+</body>
+</html>

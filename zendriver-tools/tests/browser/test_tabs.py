@@ -211,3 +211,67 @@ def test_closing_an_unknown_tab_is_refused(fixture_server):
     assert isinstance(r, ToolError) and r.category == "validation"
     assert str(r) == "no open tab has the id 't5'; the open tabs are t1"
     assert state.browser is not None
+
+
+# -- tabs the page opens (plan 4.3) --------------------------------------------
+
+def _rows(r):
+    return _ok(r).split("\n")[1:]
+
+
+@pytest.mark.parametrize("console", [None, False])
+def test_tabs_the_page_opens_get_the_next_id_without_switching(
+        fixture_server, console):
+    base = fixture_server
+    _ok(bt.browser_open(url=f"{base}/tabs_opener.html", console=console))
+    _ok(bt.browser_click(selector="#blank"))
+    # The current tab stays in the foreground (H6, U4).
+    assert _value("document.visibilityState") == "visible"
+    _ok(bt.browser_click(selector="#opener"))
+    _ok(bt.browser_click(selector="#open"))
+    assert _rows(bt.browser_tabs()) == [
+        f"* t1 | {base}/tabs_opener.html | Tab Opener",
+        f"t2 | {base}/page.html | Fixture Page",
+        f"t3 | {base}/search.html | Search Box",
+        f"t4 | {base}/webmcp_instant.html | WebMCP Instant"]
+    assert _value("[location.pathname, document.visibilityState]") == [
+        "/tabs_opener.html", "visible"]
+
+
+def test_the_current_tab_still_settles_a_lazy_page(fixture_server):
+    """H6: a page-opened tab must not leave the current tab hidden, where
+    lazy loading and settle stop."""
+    base = fixture_server
+    _ok(bt.browser_open(url=f"{base}/tabs_opener.html"))
+    _ok(bt.browser_click(selector="#blank"))
+    _ok(bt.browser_navigate(url=f"{base}/settle_lazy.html"))
+    empty = "[...document.images].filter(i => !i.getAttribute('src')).length"
+    assert _value(empty) > 10
+    r = bt.browser_eval(script=empty + " + ',' + [...document.images]"
+                        ".every(i => i.complete && i.naturalWidth === 1)",
+                        settle=True)
+    assert _ok(r).split("\n")[1] == '"0,true"'
+
+
+def test_a_page_opened_tab_lists_its_webmcp_tools(fixture_server):
+    base = fixture_server
+    _ok(bt.browser_open(url=f"{base}/tabs_opener.html"))
+    _ok(bt.browser_click(selector="#open"))
+    _ok(bt.browser_tabs(switch_to="t2"))
+    assert '"instant"' in _ok(bt.browser_webmcp_list())
+
+
+@pytest.mark.parametrize("console, seen", [(None, True), (False, False)])
+def test_a_page_opened_tab_captures_as_its_opener(fixture_server, console,
+                                                  seen):
+    base = fixture_server
+    _ok(bt.browser_open(url=f"{base}/tabs_opener.html", console=console))
+    _ok(bt.browser_click(selector="#marker"))
+    _ok(bt.browser_tabs(switch_to="t2"))
+    text = _ok(bt.browser_console())
+    if seen:
+        assert "[log] marker-popup" in text
+    else:
+        assert text.endswith("Console capture is off; enable it with "
+                             "browser_console(capture=true) or "
+                             "browser_open(console=true).")

@@ -80,11 +80,14 @@ class _Checker:
     def __init__(self, max_nesting):
         self.max_nesting = max_nesting
         self.problems = []
-        # (name, path, loop path) for every as; loop item names apart.
+        # (name, where, loop paths, if branches) for every as; loop item
+        # names apart. The branches are (if path, "then" or "else") pairs.
         self.stored = []
         self.items = []
-        self.scripts = []      # (where, text) of eval, if and until
-        self.literal_urls = []
+        self.branches = []
+        self.scripts = []      # (where, key, text) of eval, if and until
+        self.references = []   # (where, key, name) read through ${…}
+
 
     def problem(self, where, message):
         self.problems.append(f"{where}: {message}")
@@ -158,9 +161,10 @@ class _Checker:
                 self.problem(where, "as must be a plain identifier (letters, "
                              "digits and _, not starting with a digit)")
             elif action == "for_each":
-                self.items.append((a, where, tuple(loops)))
+                self.items.append((a, where, tuple(loops), ()))
             else:
-                self.stored.append((a, where, tuple(loops)))
+                self.stored.append((a, where, tuple(loops),
+                                    tuple(self.branches)))
 
     def placeholders(self, value, where, key):
         """Every ${…} in a substituted string must hold a property path."""
@@ -169,6 +173,9 @@ class _Checker:
                 self.problem(where, f"{key}: ${{{inner}}} is not a variable "
                              "name or property path (such as item.url or "
                              "plan.selected[0].url)")
+            else:
+                self.references.append(
+                    (where, f"{key}: ${{{inner}}}", _root(inner.strip())))
 
     def string(self, step, key, where, required=True, empty_ok=False):
         value = step.get(key)
@@ -285,6 +292,9 @@ class _Checker:
             if not PATH.match(value.strip()):
                 self.problem(where, "for_each must be a variable name or "
                              "property path, or a list")
+            else:
+                self.references.append((where, f'for_each "{value}"',
+                                        _root(value.strip())))
         elif not isinstance(value, list):
             self.problem(where, "for_each must be a variable name or "
                          "property path, or a list")
@@ -304,10 +314,11 @@ class _Checker:
             self.problem(where, "if needs then")
         if not self.nested(where, path, level + 1):
             return
-        if "then" in step:
-            self.steps(step["then"], f"{path}.then", level + 1, loops)
-        if "else" in step:
-            self.steps(step["else"], f"{path}.else", level + 1, loops)
+        for branch in ("then", "else"):
+            if branch in step:
+                self.branches.append((path, branch))
+                self.steps(step[branch], f"{path}.{branch}", level + 1, loops)
+                self.branches.pop()
 
     def a_repeat(self, step, value, where, path, level, loops):
         if "until" not in step:
@@ -344,27 +355,29 @@ class _Checker:
     # -- the whole script -----------------------------------------------
 
     def names(self, result):
-        stored_names = {n for n, _, _ in self.stored}
-        item_names = {n for n, _, _ in self.items}
-        for name, where, loops in self.items:
-            if name in stored_names:
-                self.problem(where, f'as "{name}" names this loop\'s item and '
-                             "another step's result; use another name")
-        by_name = {}
-        for name, where, loops in self.stored:
-            by_name.setdefault(name, []).append((where, loops))
-        for name, uses in by_name.items():
-            inside = {bool(loops) for _, loops in uses}
-            if len(inside) > 1:
-                where = next(w for w, loops in uses if loops)
-                self.problem(where, f'as "{name}" is used both inside and '
-                             "outside a loop; use another name")
-            else:
-                loop_sets = {loops[-1] for _, loops in uses if loops}
-                if len(loop_sets) > 1:
-                    self.problem(uses[1][0], f'as "{name}" is used in two '
-                                 "different loops; use another name")
+        """D46: every as name has one home. A name is set by one step,
+        apart from steps in the then and else of one if."""
+        uses = {}
+        for kind, entries in (("item", self.items), ("stored", self.stored)):
+            for name, where, loops, branches in entries:
+                uses.setdefault(name, []).append(
+                    (kind, where, loops, branches))
+        for name, entries in uses.items():
+            reported = set()
+            for i, later in enumerate(entries):
+                for earlier in entries[:i]:
+                    found = _collision(name, earlier, later)
+                    if found is not None and found not in reported:
+                        reported.add(found)
+                        self.problem(*found)
+                        break
+        stored_names = {n for n, *_ in self.stored}
+        item_names = {n for n, *_ in self.items}
         known = stored_names | item_names
+        for where, what, name in self.references:
+            if name not in known:
+                self.problem(where, f"{what}: {name} is not the as name of "
+                             "any step or loop")
         for where, key, text in self.scripts:
             for name in SCRIPT_PLACEHOLDER.findall(text):
                 if name in known:
@@ -372,7 +385,46 @@ class _Checker:
                                  f"substitution; use vars.{name} inside "
                                  f"{key} scripts")
         if result is not None and result not in stored_names:
-            self.problem("result", f'result "{result}" names no step\'s as')
+            if result in item_names:
+                self.problem("result", f'result "{result}" names a loop\'s '
+                             "item, which is set only inside its loop")
+            else:
+                self.problem("result", f'result "{result}" names no step\'s '
+                             "as")
+
+
+def _root(path):
+    return re.match(r"[A-Za-z_][A-Za-z0-9_]*", path).group(0)
+
+
+def _collision(name, a, b):
+    """(where, message) when two uses of one as name collide, else None."""
+    kind_a, where_a, loops_a, branches_a = a
+    kind_b, where_b, loops_b, branches_b = b
+    if kind_a == "item" and kind_b == "item":
+        return (where_b, f'as "{name}" names the items of two loops; use '
+                "another name")
+    if "item" in (kind_a, kind_b):
+        where = where_a if kind_a == "item" else where_b
+        return (where, f'as "{name}" names this loop\'s item and another '
+                "step's result; use another name")
+    home_a = loops_a[-1] if loops_a else None
+    home_b = loops_b[-1] if loops_b else None
+    if home_a != home_b:
+        if home_a is None or home_b is None:
+            where = where_b if home_b is not None else where_a
+            return (where, f'as "{name}" is used both inside and outside a '
+                    "loop; use another name")
+        return (where_b, f'as "{name}" is used in two different loops; use '
+                "another name")
+    exclusive = any(path == other_path and branch != other_branch
+                    for path, branch in branches_a
+                    for other_path, other_branch in branches_b)
+    if exclusive:
+        return None
+    return (where_b, f'as "{name}" is set by two steps; give each its own '
+            "name (one name may be shared only by the then and else of one "
+            "if)")
 
 
 def validate(script):

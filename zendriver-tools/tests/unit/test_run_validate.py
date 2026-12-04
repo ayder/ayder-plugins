@@ -237,3 +237,84 @@ def test_every_step_kind_is_accepted():
         {"if": "vars.text.length > 0", "then": [{"sleep": 0}],
          "else": [{"sleep": 0}]},
     ]})
+
+
+def test_then_and_else_of_one_if_may_share_a_name():
+    _ok({"steps": [
+        {"if": "true",
+         "then": [{"as": "price", "read": ".sale"}],
+         "else": [{"if": "false",
+                   "then": [{"as": "price", "read": ".regular"}],
+                   "else": [{"as": "price", "eval": "null"}]}]}],
+        "result": "price"})
+
+
+def test_one_name_set_by_two_steps_is_refused():
+    lines = _problems({"steps": [
+        {"as": "title", "eval": "1"},
+        {"if": "true", "then": [{"as": "title", "eval": "2"}]},
+        {"for_each": [1], "as": "n", "steps": [
+            {"as": "row", "eval": "1"},
+            {"if": "true", "then": [{"as": "row", "eval": "2"}],
+             "else": [{"sleep": 0}]}]},
+    ]})
+    shared = ("set by two steps; give each its own name (one name may be "
+              "shared only by the then and else of one if)")
+    assert lines == [f'steps[1].then[0]: as "title" is {shared}',
+                     f'steps[2].steps[1].then[0]: as "row" is {shared}']
+
+
+def test_one_name_in_two_loops_or_two_items_is_refused():
+    lines = _problems({"steps": [
+        {"for_each": [1], "as": "n", "steps": [{"as": "row", "eval": "1"}]},
+        {"repeat": [{"as": "row", "eval": "2"}], "until": "true"},
+        {"for_each": [1], "as": "n", "steps": [{"sleep": 0}]},
+    ]})
+    assert lines == [
+        'steps[2]: as "n" names the items of two loops; use another name',
+        'steps[1].repeat[0]: as "row" is used in two different loops; use '
+        'another name']
+
+
+def test_names_read_through_placeholders_must_exist():
+    lines = _problems({"steps": [
+        {"as": "plan", "eval": "1"},
+        {"for_each": "plans.selected", "as": "c", "steps": [
+            {"goto": "${c.url}"},
+            {"webmcp_call": "search", "arguments": {"q": ["${querry}"]}}]},
+    ]})
+    assert lines == [
+        'steps[1]: for_each "plans.selected": plans is not the as name of '
+        'any step or loop',
+        "steps[1].steps[1]: arguments: ${querry}: querry is not the as name "
+        "of any step or loop"]
+
+
+def test_a_loop_item_cannot_be_the_result():
+    assert _problems({"steps": [
+        {"for_each": [1], "as": "n", "steps": [{"sleep": 0}]}],
+        "result": "n"}) == [
+        'result: result "n" names a loop\'s item, which is set only inside '
+        'its loop']
+
+
+def test_the_runner_imports_nothing_from_ayder():
+    """AC-6, S-2: the runner core stays usable without ayder, so a
+    standalone runner remains possible. The import runs with ayder_cli made
+    unimportable; it must succeed and validate a script."""
+    import subprocess
+    import sys
+    from pathlib import Path
+    plugin = Path(__file__).resolve().parents[2]
+    code = ("import sys\n"
+            "class Block:\n"
+            "    def find_spec(self, name, path=None, target=None):\n"
+            "        if name == 'ayder_cli' or name.startswith('ayder_cli.'):\n"
+            "            raise ImportError('ayder_cli is blocked')\n"
+            "sys.meta_path.insert(0, Block())\n"
+            "import zendriver_tools_runner as zr\n"
+            "zr.validate({'steps': [{'goto': 'https://example.com/'}]})\n"
+            "print('ok')\n")
+    out = subprocess.run([sys.executable, "-c", code], cwd=plugin,
+                         capture_output=True, text=True, timeout=60)
+    assert out.stdout.strip() == "ok", out.stderr

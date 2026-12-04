@@ -1,4 +1,5 @@
 """F8 / AC-14: browser_press sends one real key through Chrome (spec §8.3)."""
+import sys
 import time
 
 import pytest
@@ -193,12 +194,21 @@ def test_validation(fixture_server):
 
 # --- the editing table (spec §8.3, "Editing shortcuts") ---------------------
 
+# The guard compares with the macOS system clipboard (osascript, pbpaste,
+# pbcopy); elsewhere the clipboard tests are skipped (review M5).
+macos_only = pytest.mark.skipif(
+    sys.platform != "darwin",
+    reason="the clipboard guard needs the macOS system clipboard")
+
+
 @pytest.fixture
 def clipboard_guard():
     """Headless Chrome keeps its own clipboard (step 1.10 probe), so these
     tests must never change the user's. Fails, after restoring a text-only
     clipboard, if one did."""
     import subprocess
+    if sys.platform != "darwin":
+        pytest.skip("the clipboard guard needs the macOS system clipboard")
 
     def snapshot():
         info = subprocess.run(["osascript", "-e", "clipboard info"],
@@ -294,6 +304,7 @@ def test_control_y_redoes(fixture_server):
     assert _value("e2") == "a"
 
 
+@macos_only
 def test_cut_then_paste_moves_the_text_once(fixture_server, clipboard_guard):
     _open(fixture_server, "editing.html")
     _press("a", "#e1", ["Meta"])
@@ -304,6 +315,7 @@ def test_cut_then_paste_moves_the_text_once(fixture_server, clipboard_guard):
     assert _js("window.__inputs.e2") == 1
 
 
+@macos_only
 def test_shift_paste_pastes_plain_text(fixture_server, clipboard_guard):
     _open(fixture_server, "editing.html")
     _press("a", "#rich", ["Meta"])
@@ -315,6 +327,7 @@ def test_shift_paste_pastes_plain_text(fixture_server, clipboard_guard):
     assert "<b>" not in plain and "bold" in plain
 
 
+@macos_only
 def test_a_prevented_shortcut_runs_no_command(fixture_server, clipboard_guard):
     _open(fixture_server, "editing.html")
     for mod in ("Meta", "Control"):

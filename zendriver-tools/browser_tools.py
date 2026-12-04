@@ -83,6 +83,25 @@ def browser_open(url, profile=None, headless=None, console=None, webmcp=None,
         f"{untrusted_line(final_url)}\nt1 | {final_url} | {title} | {kind}")
 
 
+def browser_navigate(url=None, timeout_seconds=30):
+    """Move the running browser's current tab to url and wait for its load,
+    exactly as browser_open does on a running browser (spec §5, F3). Never
+    starts a browser."""
+    try:
+        v.check_url(url)
+        v.check_timeout(timeout_seconds)
+        v.require_browser(state.browser is not None)
+    except v.ValidationError as e:
+        return _err(e)
+    try:
+        final_url, title, _kind = state.run_call(
+            functools.partial(zb.navigate_work, url=url),
+            timeout_s=timeout_seconds)
+    except Exception as e:
+        return _map_error(e)
+    return ToolSuccess(page_line(final_url, title))
+
+
 def browser_read(selector=None, max_chars=20000, timeout_seconds=30):
     try:
         v.check_timeout(timeout_seconds)

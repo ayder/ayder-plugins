@@ -4,6 +4,7 @@ import browser_definitions as bd
 EXPECTED = {
     # name: (permission, safe_mode_blocked)
     "browser_open": ("http", True),
+    "browser_navigate": ("http", True),
     "browser_read": ("r", False),
     "browser_click": ("x", True),
     "browser_type": ("x", True),
@@ -17,6 +18,7 @@ EXPECTED = {
 SUPPORTED_PARAMS = {
     "browser_open": {"url", "profile", "headless", "console", "webmcp",
                      "device", "timeout_seconds"},
+    "browser_navigate": {"url", "timeout_seconds"},
     "browser_read": {"selector", "max_chars", "timeout_seconds"},
     "browser_click": {"selector", "timeout_seconds"},
     "browser_type": {"selector", "value", "timeout_seconds"},
@@ -30,6 +32,7 @@ SUPPORTED_PARAMS = {
 
 REQUIRED = {
     "browser_open": ["url"],
+    "browser_navigate": ["url"],
     "browser_read": [],
     "browser_click": ["selector"],
     "browser_type": ["selector", "value"],
@@ -73,7 +76,8 @@ def test_output_budget_and_prompt():
 
 def test_ranges_in_schemas():
     defs = {td.name: td for td in bd.TOOL_DEFINITIONS}
-    for name in ("browser_open", "browser_read", "browser_click",
+    for name in ("browser_open", "browser_navigate", "browser_read",
+                 "browser_click",
                  "browser_type", "browser_eval"):
         t = defs[name].parameters["properties"]["timeout_seconds"]
         assert t["minimum"] == 1 and t["maximum"] == 120

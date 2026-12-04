@@ -1,4 +1,4 @@
-"""MVP tool definitions for zendriver-tools (seven tools, one tab).
+"""Tool definitions for zendriver-tools (one tab until phase 4).
 
 Schemas publish only the parameters the MVP supports; deferred parameters
 (text click, include_links, clear/submit typing, new_tab/tab, screenshot)
@@ -43,10 +43,12 @@ TOOL_DEFINITIONS: Tuple[ToolDefinition, ...] = (
     ToolDefinition(
         name="browser_open",
         description=(
-            "Open a URL in a real Chrome browser and wait for the page to "
-            "load. Starts the browser on first use (headless, throwaway "
-            "profile by default). Returns the tab id, final URL, title and "
-            "profile. Call this before any other browser tool. "
+            "Start a real Chrome browser with these options and open a URL, "
+            "waiting for the page to load (headless, throwaway profile by "
+            "default). Returns the tab id, final URL, title and profile. Call "
+            "this before any other browser tool. On a running browser it "
+            "navigates the current tab, like browser_navigate; use "
+            "browser_navigate to move to another page. "
             "Console capture records the page's console messages and uncaught "
             "exceptions. It is on automatically for local addresses (localhost "
             "and loopback IPs such as 127.0.0.1) and off for remote addresses. "
@@ -104,6 +106,29 @@ TOOL_DEFINITIONS: Tuple[ToolDefinition, ...] = (
         permission="http",
         safe_mode_blocked=True,
         system_prompt=_OPEN_PROMPT,
+    ),
+    ToolDefinition(
+        name="browser_navigate",
+        description=(
+            "Move the current tab of the running browser to a URL and wait "
+            "for the page to load. A URL that differs only by its #fragment "
+            "returns as soon as the tab is there. Console capture in auto "
+            "mode follows the new URL, as with browser_open. Returns the tab "
+            "id, final URL and title. Never starts a browser: call "
+            "browser_open first, which also sets the browser's options."
+        ),
+        parameters=_params(
+            {
+                "url": {"type": "string",
+                        "description": "http://, https:// or about:blank URL."},
+                "timeout_seconds": _TIMEOUT,
+            },
+            ["url"],
+        ),
+        func_ref="browser_tools:browser_navigate",
+        tags=("browser",),
+        permission="http",
+        safe_mode_blocked=True,
     ),
     ToolDefinition(
         name="browser_read",

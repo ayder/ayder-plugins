@@ -57,7 +57,7 @@ The directory name becomes the plugin's install name. It must match the `name` f
 
 **No links.** A plugin holds only regular files and folders: no symbolic or hard links. An install leaves out any link it finds, so a plugin that keeps a file behind a link (a shared `LICENSE`, shared helper code) installs without it. Put a copy in the plugin's folder instead.
 
-**What an install leaves out (ayder 2.5.13 and later).** Every install, from GitHub or a local folder, skips `tests/` in the plugin's own top folder (a `tests` folder deeper down is kept), and `.git/`, `.venv/`, `__pycache__/`, `*.pyc`, `.pytest_cache/` and `.ruff_cache/` at any depth. Keep a plugin's tests in its top-level `tests/` so they stay in the repository but are not installed.
+**What an install leaves out (ayder 2.5.13 and later).** Every install, from GitHub or a local folder, skips `tests/` in the plugin's own top folder (a `tests` folder deeper down is kept), and `.git/`, `.venv/`, `__pycache__/`, `*.pyc`, `.pytest_cache/` and `.ruff_cache/` at any depth. Keep a plugin's tests in its top-level `tests/` so they stay in the repository but are not installed. The full rules are in [docs/PLUGIN_GITHUB_SOURCES.md](docs/PLUGIN_GITHUB_SOURCES.md) §1 and §4.
 
 ---
 

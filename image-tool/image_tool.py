@@ -108,6 +108,37 @@ def _read_image(given: str, project_ctx) -> _Image:
     return _Image(given=given, media_type=kind, data=data)
 
 
+def base64_size(n: int) -> int:
+    """Bytes a file of ``n`` bytes takes as base64, which endpoints measure."""
+    return 4 * ((n + 2) // 3)
+
+
+def _size_line(image: _Image) -> str:
+    n = len(image.data)
+    return (f"- {image.given}: file {n} bytes ({human_size(n)}), "
+            f"base64 {base64_size(n)} bytes")
+
+
+def _check_limits(images: list[_Image], settings) -> None:
+    over = [im for im in images if base64_size(len(im.data)) > settings.max_image_bytes]
+    if over:
+        raise _Refused(ToolError(
+            f"Image too large to send: its base64 size is over max_image_bytes "
+            f"({settings.max_image_bytes} bytes).\n"
+            + "\n".join(_size_line(im) for im in over)
+            + f"\nNothing was sent. If your endpoint accepts larger images, raise "
+            f"max_image_bytes in {settings.path}.", "validation"))
+    total = sum(base64_size(len(im.data)) for im in images)
+    if total > settings.max_request_bytes:
+        raise _Refused(ToolError(
+            f"Images too large to send together: {total} bytes as base64, over "
+            f"max_request_bytes ({settings.max_request_bytes} bytes).\n"
+            + "\n".join(_size_line(im) for im in images)
+            + f"\nNothing was sent. Send fewer images per call, or raise "
+            f"max_request_bytes in {settings.path} if your endpoint accepts "
+            "larger requests.", "validation"))
+
+
 def _request_content(prompt: str, images: list[_Image]) -> list[dict]:
     content: list[dict] = [{"type": "text", "text": prompt}]
     for number, image in enumerate(images, 1):
@@ -144,6 +175,7 @@ def analyze_image(
         return ToolError(str(e), "validation")
     try:
         images = [_read_image(given, project_ctx) for given in paths]
+        _check_limits(images, settings)
     except _Refused as refused:
         return refused.error
 

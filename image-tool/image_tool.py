@@ -9,11 +9,14 @@ from pathlib import Path
 
 from openai import OpenAI
 
+from ayder_cli.core.context import PathOutsideSandboxError
 from ayder_cli.core.result import ToolError, ToolSuccess
 
 from image_tool_settings import SettingsError, load_settings, resolve_endpoint
 
 _SNIFF_BYTES = 512
+ACCEPTED = "PNG, JPEG, WebP, GIF"
+_HEIF_BRANDS = (b"heic", b"heix", b"hevc", b"hevx", b"heim", b"heis", b"mif1", b"msf1")
 _FORMAT_NAMES = {
     "image/png": "PNG",
     "image/jpeg": "JPEG",
@@ -46,6 +49,32 @@ def media_type(head: bytes) -> str | None:
     return None
 
 
+def other_type(head: bytes) -> str:
+    """A name for a file that is not an accepted image, for the refusal."""
+    if head.startswith(b"BM"):
+        return "BMP"
+    if head[:4] in (b"II*\x00", b"MM\x00*"):
+        return "TIFF"
+    if head[4:8] == b"ftyp" and head[8:12] in _HEIF_BRANDS:
+        return "HEIC"
+    if head[4:8] == b"ftyp" and head[8:12] in (b"avif", b"avis"):
+        return "AVIF"
+    if head.startswith(b"%PDF"):
+        return "PDF"
+    text = head.lstrip().lower()
+    if text.startswith(b"<svg") or (text.startswith(b"<?xml") and b"<svg" in text):
+        return "SVG"
+    return "unknown"
+
+
+class _Refused(Exception):
+    """Stops the call with ``error``; nothing is sent."""
+
+    def __init__(self, error: ToolError):
+        super().__init__(str(error))
+        self.error = error
+
+
 def human_size(n: int) -> str:
     if n < 1024:
         return f"{n} B"
@@ -55,9 +84,27 @@ def human_size(n: int) -> str:
 
 
 def _read_image(given: str, project_ctx) -> _Image:
-    path = project_ctx.validate_path(given) if project_ctx else Path(given).resolve()
-    data = path.read_bytes()
+    try:
+        path = (project_ctx.validate_path(given) if project_ctx is not None
+                else Path(given).expanduser().resolve())
+    except PathOutsideSandboxError as e:
+        raise _Refused(ToolError(f"Security Error: {e}", "security")) from None
+    if not path.exists():
+        raise _Refused(ToolError(f"Image not found: {given}", "validation"))
+    if path.is_dir():
+        raise _Refused(ToolError(f"{given} is a directory, not an image file.",
+                                 "validation"))
+    try:
+        data = path.read_bytes()
+    except OSError as e:
+        raise _Refused(ToolError(f"Cannot read {given}: {e.strerror}",
+                                 "validation")) from None
     kind = media_type(data[:_SNIFF_BYTES])
+    if kind is None:
+        raise _Refused(ToolError(
+            f"{given} is not an image the vision endpoint accepts (detected: "
+            f"{other_type(data[:_SNIFF_BYTES])}). Accepted formats: {ACCEPTED}. "
+            "Files are sent as stored, never converted.", "validation"))
     return _Image(given=given, media_type=kind, data=data)
 
 
@@ -84,12 +131,21 @@ def analyze_image(
 ) -> ToolSuccess | ToolError:
     if isinstance(paths, str):
         paths = [paths]
+    if not (isinstance(paths, list) and paths
+            and all(isinstance(p, str) and p.strip() for p in paths)):
+        return ToolError("paths must name at least one image file.", "validation")
+    if not (isinstance(prompt, str) and prompt.strip()):
+        return ToolError("prompt must say what the vision model should look for "
+                         "or answer.", "validation")
     try:
         settings = load_settings()
         endpoint = resolve_endpoint(settings)
     except SettingsError as e:
         return ToolError(str(e), "validation")
-    images = [_read_image(given, project_ctx) for given in paths]
+    try:
+        images = [_read_image(given, project_ctx) for given in paths]
+    except _Refused as refused:
+        return refused.error
 
     # One attempt: a failure goes back to the agent, which can call again.
     client = OpenAI(base_url=endpoint.url, api_key=endpoint.api_key or "none",

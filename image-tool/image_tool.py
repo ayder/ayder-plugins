@@ -4,9 +4,11 @@ The images and the prompt go to a vision model in their own request; only the
 model's text answer comes back into the conversation.
 """
 import base64
+import re
 from dataclasses import dataclass
 from pathlib import Path
 
+import openai
 from openai import OpenAI
 
 from ayder_cli.core.context import PathOutsideSandboxError
@@ -16,6 +18,9 @@ from image_tool_settings import SettingsError, load_settings, resolve_endpoint
 
 _SNIFF_BYTES = 512
 ACCEPTED = "PNG, JPEG, WebP, GIF"
+_MESSAGE_LIMIT = 500
+_DATA_URL = re.compile(r"data:[\w/+.-]+;base64,[A-Za-z0-9+/=]*")
+_LONG_BASE64 = re.compile(r"[A-Za-z0-9+/=]{200,}")
 _HEIF_BRANDS = (b"heic", b"heix", b"hevc", b"hevx", b"heim", b"heis", b"mif1", b"msf1")
 _FORMAT_NAMES = {
     "image/png": "PNG",
@@ -149,6 +154,77 @@ def _request_content(prompt: str, images: list[_Image]) -> list[dict]:
     return content
 
 
+def _clean(text: str, endpoint) -> str:
+    """Endpoint text for a result: no image data, no API key, one line, short."""
+    text = _DATA_URL.sub("data:<image>", text)
+    text = _LONG_BASE64.sub("<base64>", text)
+    if len(endpoint.api_key) >= 8:   # shorter ones are placeholders ("ollama")
+        text = text.replace(endpoint.api_key, "<api key>")
+    text = " ".join(text.split())
+    if len(text) > _MESSAGE_LIMIT:
+        text = text[:_MESSAGE_LIMIT] + "..."
+    return text
+
+
+def _status_message(error: "openai.APIStatusError") -> str:
+    body = error.body
+    if isinstance(body, dict):
+        for value in (body.get("message"), body.get("error")):
+            if isinstance(value, dict):
+                value = value.get("message")
+            if isinstance(value, str) and value.strip():
+                return value
+    if isinstance(body, str) and body.strip():
+        return body
+    return error.message or ""
+
+
+def _answer_text(response) -> str:
+    choices = getattr(response, "choices", None) or []
+    message = getattr(choices[0], "message", None) if choices else None
+    content = getattr(message, "content", None)
+    if isinstance(content, list):   # some endpoints answer in parts
+        content = "".join(p.get("text", "") for p in content if isinstance(p, dict))
+    return content.strip() if isinstance(content, str) else ""
+
+
+def _send(prompt: str, images: list[_Image], settings, endpoint) -> ToolSuccess | ToolError:
+    where = f"the vision endpoint at {endpoint.host}"
+    who = f"model {endpoint.model}, profile {endpoint.profile}"
+    # One attempt: a failure goes back to the agent, which can call again.
+    try:
+        client = OpenAI(base_url=endpoint.url, api_key=endpoint.api_key or "none",
+                        timeout=settings.timeout_seconds, max_retries=0)
+        response = client.chat.completions.create(
+            model=endpoint.model,
+            messages=[{"role": "user", "content": _request_content(prompt, images)}],
+        )
+    except openai.APITimeoutError:
+        return ToolError(
+            f"{where.capitalize()} did not answer within {settings.timeout_seconds} "
+            f"seconds ({who}). Raise timeout_seconds in {settings.path} for a slow "
+            "model.", "execution")
+    except openai.APIConnectionError as e:
+        reason = _clean(str(e.__cause__ or e), endpoint)
+        return ToolError(f"Cannot reach {where} ({who}): {reason}", "execution")
+    except openai.APIStatusError as e:
+        text = (f"{where.capitalize()} refused the request: HTTP {e.status_code}: "
+                f"{_clean(_status_message(e), endpoint)} ({who}).")
+        if e.status_code == 400:
+            text += (f" If this model does not accept images, set profile and model "
+                     f"in {settings.path} to a vision model.")
+        return ToolError(text, "execution")
+    except Exception as e:  # noqa: BLE001 - keep image data and the key out of ayder's traceback log
+        return ToolError(f"The vision request to {endpoint.host} failed ({who}): "
+                         f"{type(e).__name__}: {_clean(str(e), endpoint)}", "execution")
+
+    answer = _answer_text(response)
+    if not answer:
+        return ToolError(f"The vision model returned an empty answer ({who}).",
+                         "execution")
+    return ToolSuccess(f"{_header(endpoint, images)}\n\n{answer}")
+
+
 def _header(endpoint, images: list[_Image]) -> str:
     lines = [f"analyze_image: {endpoint.model} via profile {endpoint.profile}"]
     for number, image in enumerate(images, 1):
@@ -178,13 +254,4 @@ def analyze_image(
         _check_limits(images, settings)
     except _Refused as refused:
         return refused.error
-
-    # One attempt: a failure goes back to the agent, which can call again.
-    client = OpenAI(base_url=endpoint.url, api_key=endpoint.api_key or "none",
-                    timeout=settings.timeout_seconds, max_retries=0)
-    response = client.chat.completions.create(
-        model=endpoint.model,
-        messages=[{"role": "user", "content": _request_content(prompt, images)}],
-    )
-    answer = response.choices[0].message.content
-    return ToolSuccess(f"{_header(endpoint, images)}\n\n{answer}")
+    return _send(prompt, images, settings, endpoint)

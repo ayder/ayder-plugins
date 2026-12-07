@@ -219,6 +219,8 @@ class FakeEndpoint:
                 if endpoint.status != 200:
                     payload = endpoint.error_body or {"error": {
                         "message": "error", "type": "invalid_request_error"}}
+                    if callable(payload):   # an endpoint that echoes its input
+                        payload = payload(endpoint.requests[-1])
                     self._send(endpoint.status, payload)
                     return
                 self._send(200, {

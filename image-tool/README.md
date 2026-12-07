@@ -32,19 +32,22 @@ No dependencies: it uses the `openai` package that ayder already ships.
 
 ## Choose the vision model
 
-By default the images go to the session's provider: the `[llm.<name>]` profile named by `[app] provider` in `~/.ayder/config.toml`. If that model doesn't take images, point image-tool at another profile, or keep the profile and change only the model, in `~/.ayder/image-tool.toml` (beside ayder's `config.toml`; `ayder -c <file>` moves both):
+By default the images go to the model the session is running: in the TUI, the profile picked with `/provider` and the model picked with `/model`, as they are at the time of the call. Without the TUI (non-interactive runs, background agents), the default is the `[llm.<name>]` profile named by `[app] provider` in `~/.ayder/config.toml`, with that profile's model.
+
+If the chat model doesn't take images, choose the vision model in `~/.ayder/image-tool.toml` (beside ayder's `config.toml`; `ayder -c <file>` moves both):
 
 ```toml
-profile = "alibaba"         # any [llm.<name>] profile
+profile = "alibaba"         # any [llm.<name>] profile; the session's choice is then ignored
 model   = "qwen3-vl-plus"   # optional: a vision model that profile's endpoint serves
 ```
 
-The profile's `base_url` and `api_key` are used as ayder uses them, so the key isn't written twice.
+- `model` alone keeps the session's profile and its key, and changes only the model.
+- `profile` uses that profile's `base_url` and `api_key` as ayder does, so the key isn't written twice.
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `profile` | `[app] provider` | The `[llm.<name>]` profile whose endpoint and key are used. |
-| `model` | the profile's `model` | The vision model. |
+| `profile` | the session's profile | The `[llm.<name>]` profile whose endpoint and key are used. |
+| `model` | the session's model (or `profile`'s own model) | The vision model. |
 | `max_image_bytes` | 5,242,880 | Largest base64 size of one image (a file of about 3.75 MiB). |
 | `max_request_bytes` | 20,000,000 | Largest base64 size of all images in one call. |
 | `timeout_seconds` | 120 | How long to wait for the answer. |

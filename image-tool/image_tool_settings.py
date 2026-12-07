@@ -124,8 +124,23 @@ def _session_provider(config_path: Path) -> str:
     return ayder_config.load_config().provider
 
 
-def resolve_endpoint(settings: Settings) -> Endpoint:
-    """The profile and model the images go to."""
+_LIVE_FIELDS = ("provider", "driver", "base_url", "api_key", "model")
+
+
+def _live_session(app) -> tuple | None:
+    """The running TUI session's profile (ayder's Config, replaced by
+    /provider) and model (replaced by /model), or None without one."""
+    cfg = getattr(app, "config", None) if app is not None else None
+    if cfg is None or not all(hasattr(cfg, f) for f in _LIVE_FIELDS):
+        return None
+    model = getattr(app, "model", None)
+    if not (isinstance(model, str) and model.strip()):
+        model = cfg.model
+    return cfg, model
+
+
+def _profile_from_file(settings: Settings):
+    """The profile named in settings, else [app] provider, read by ayder."""
     config_path = ayder_config.CONFIG_PATH
     if settings.profile:
         name, source = settings.profile, f"profile in {settings.path}"
@@ -140,10 +155,22 @@ def resolve_endpoint(settings: Settings) -> Endpoint:
             f"Profile '{name}' ({source}) has no [llm.{name}] section in "
             f"{config_path}. Available profiles: {', '.join(profiles)}.")
     try:
-        cfg = ayder_config.load_config_for_provider(name)
+        return ayder_config.load_config_for_provider(name)
     except Exception as e:  # noqa: BLE001 - any profile ayder rejects stops the call
         raise SettingsError(
             f"Profile '{name}' in {config_path} cannot be used: {_reason(e)}") from None
+
+
+def resolve_endpoint(settings: Settings, app=None) -> Endpoint:
+    """The profile and model the images go to: a profile named in settings,
+    else the running session's profile and model, else [app] provider."""
+    live = None if settings.profile else _live_session(app)
+    if live is not None:
+        cfg, session_model = live
+    else:
+        cfg = _profile_from_file(settings)
+        session_model = cfg.model
+    name = cfg.provider
 
     if cfg.driver in NATIVE_DRIVERS:
         raise SettingsError(
@@ -158,7 +185,7 @@ def resolve_endpoint(settings: Settings) -> Endpoint:
     if cfg.driver == "ollama" and not url.endswith("/v1"):
         url += "/v1"   # Ollama's OpenAI-compatible API
 
-    model = settings.model or cfg.model
+    model = settings.model or session_model
     if not (model or "").strip():
         raise SettingsError(
             f"Profile '{name}' names no model. Set model in its [llm.{name}] "

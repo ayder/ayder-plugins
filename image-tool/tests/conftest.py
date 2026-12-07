@@ -150,8 +150,10 @@ class AyderConfig:
         self.config_path = folder / "config.toml"
         self.settings_path = folder / "image-tool.toml"
 
-    def write(self, provider: str, profiles: dict) -> None:
+    def write(self, provider: str, profiles: dict, sections: dict | None = None) -> None:
         text = 'config_version = "2.0"\n\n' + toml_table("app", {"provider": provider})
+        for name, values in (sections or {}).items():
+            text += "\n" + toml_table(name, values)
         for name, values in profiles.items():
             text += "\n" + toml_table(f"llm.{name}", values)
         self.config_path.write_text(text)

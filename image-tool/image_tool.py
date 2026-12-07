@@ -234,8 +234,10 @@ def _header(endpoint, images: list[_Image]) -> str:
 
 
 def analyze_image(
-    paths: list[str] | str, prompt: str, project_ctx=None
+    paths: list[str] | str, prompt: str, project_ctx=None, app=None
 ) -> ToolSuccess | ToolError:
+    """``app`` is ayder's TUI handle, injected when present: its profile and
+    model are the session's live choice (/provider, /model)."""
     if isinstance(paths, str):
         paths = [paths]
     if not (isinstance(paths, list) and paths
@@ -246,7 +248,7 @@ def analyze_image(
                          "or answer.", "validation")
     try:
         settings = load_settings()
-        endpoint = resolve_endpoint(settings)
+        endpoint = resolve_endpoint(settings, app)
     except SettingsError as e:
         return ToolError(str(e), "validation")
     try:

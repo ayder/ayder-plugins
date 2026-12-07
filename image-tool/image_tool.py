@@ -1,8 +1,99 @@
-"""analyze_image: ask a vision model about local image files."""
+"""analyze_image: ask a vision model about local image files.
+
+The images and the prompt go to a vision model in their own request; only the
+model's text answer comes back into the conversation.
+"""
+import base64
+from dataclasses import dataclass
+from pathlib import Path
+
+from openai import OpenAI
+
 from ayder_cli.core.result import ToolError, ToolSuccess
+
+from image_tool_settings import load_settings, resolve_endpoint
+
+_SNIFF_BYTES = 512
+_FORMAT_NAMES = {
+    "image/png": "PNG",
+    "image/jpeg": "JPEG",
+    "image/webp": "WebP",
+    "image/gif": "GIF",
+}
+
+
+@dataclass(frozen=True)
+class _Image:
+    given: str
+    media_type: str
+    data: bytes
+
+    @property
+    def format_name(self) -> str:
+        return _FORMAT_NAMES[self.media_type]
+
+
+def media_type(head: bytes) -> str | None:
+    """The media type of an accepted image, from the file's first bytes."""
+    if head.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "image/png"
+    if head.startswith(b"\xff\xd8\xff"):
+        return "image/jpeg"
+    if head[:6] in (b"GIF87a", b"GIF89a"):
+        return "image/gif"
+    if head[:4] == b"RIFF" and head[8:12] == b"WEBP":
+        return "image/webp"
+    return None
+
+
+def human_size(n: int) -> str:
+    if n < 1024:
+        return f"{n} B"
+    if n < 1024 * 1024:
+        return f"{n / 1024:.0f} KB"
+    return f"{n / (1024 * 1024):.1f} MB"
+
+
+def _read_image(given: str, project_ctx) -> _Image:
+    path = project_ctx.validate_path(given) if project_ctx else Path(given).resolve()
+    data = path.read_bytes()
+    kind = media_type(data[:_SNIFF_BYTES])
+    return _Image(given=given, media_type=kind, data=data)
+
+
+def _request_content(prompt: str, images: list[_Image]) -> list[dict]:
+    content: list[dict] = [{"type": "text", "text": prompt}]
+    for number, image in enumerate(images, 1):
+        encoded = base64.b64encode(image.data).decode("ascii")
+        content.append({"type": "text", "text": f"Image {number}: {image.given}"})
+        content.append({"type": "image_url",
+                        "image_url": {"url": f"data:{image.media_type};base64,{encoded}"}})
+    return content
+
+
+def _header(endpoint, images: list[_Image]) -> str:
+    lines = [f"analyze_image: {endpoint.model} via profile {endpoint.profile}"]
+    for number, image in enumerate(images, 1):
+        lines.append(f"{number}. {image.given}  {image.format_name}  "
+                     f"{human_size(len(image.data))}")
+    return "\n".join(lines)
 
 
 def analyze_image(
     paths: list[str] | str, prompt: str, project_ctx=None
 ) -> ToolSuccess | ToolError:
-    return ToolError("analyze_image is not implemented yet", "execution")
+    if isinstance(paths, str):
+        paths = [paths]
+    settings = load_settings()
+    endpoint = resolve_endpoint(settings)
+    images = [_read_image(given, project_ctx) for given in paths]
+
+    # One attempt: a failure goes back to the agent, which can call again.
+    client = OpenAI(base_url=endpoint.url, api_key=endpoint.api_key or "none",
+                    timeout=settings.timeout_seconds, max_retries=0)
+    response = client.chat.completions.create(
+        model=endpoint.model,
+        messages=[{"role": "user", "content": _request_content(prompt, images)}],
+    )
+    answer = response.choices[0].message.content
+    return ToolSuccess(f"{_header(endpoint, images)}\n\n{answer}")

@@ -210,7 +210,7 @@ class FakeEndpoint:
                 body = self.rfile.read(length)
                 endpoint.requests.append({
                     "path": self.path,
-                    "headers": dict(self.headers),
+                    "headers": {k.lower(): v for k, v in self.headers.items()},
                     "json": json.loads(body),
                 })
                 if endpoint.hang.is_set():

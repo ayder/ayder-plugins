@@ -11,7 +11,7 @@ from openai import OpenAI
 
 from ayder_cli.core.result import ToolError, ToolSuccess
 
-from image_tool_settings import load_settings, resolve_endpoint
+from image_tool_settings import SettingsError, load_settings, resolve_endpoint
 
 _SNIFF_BYTES = 512
 _FORMAT_NAMES = {
@@ -84,8 +84,11 @@ def analyze_image(
 ) -> ToolSuccess | ToolError:
     if isinstance(paths, str):
         paths = [paths]
-    settings = load_settings()
-    endpoint = resolve_endpoint(settings)
+    try:
+        settings = load_settings()
+        endpoint = resolve_endpoint(settings)
+    except SettingsError as e:
+        return ToolError(str(e), "validation")
     images = [_read_image(given, project_ctx) for given in paths]
 
     # One attempt: a failure goes back to the agent, which can call again.

@@ -245,7 +245,7 @@ class FakeEndpoint:
         self.base = f"http://127.0.0.1:{self.port}"
         self.url = f"{self.base}/v1"
         self.thread = threading.Thread(target=self.server.serve_forever,
-                                       daemon=True)
+                                       kwargs={"poll_interval": 0.02}, daemon=True)
         self.thread.start()
 
     def close(self):
@@ -259,3 +259,10 @@ def endpoint():
     fake = FakeEndpoint()
     yield fake
     fake.close()
+
+
+@pytest.fixture
+def png_file(workdir):
+    path = workdir / "image.png"
+    path.write_bytes(png_bytes())
+    return path

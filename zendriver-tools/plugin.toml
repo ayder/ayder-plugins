@@ -6,7 +6,7 @@ description = "Drive a real Chrome browser: open, navigate, read, click, mouse i
 author      = "ayder"
 
 [dependencies]
-zendriver = ">=0.18,<0.19"
+zendriver = ">=0.20.1,<0.21"
 
 [tools]
 definitions = "browser_definitions.py"

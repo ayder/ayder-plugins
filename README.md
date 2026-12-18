@@ -10,7 +10,7 @@ Plugins maintained in this repository:
 |---|---|---|
 | [`python-tools`](#python-tools) | CST-based Python code editor | `libcst>=1.0` |
 | [`venv-tools`](#venv-tools) | Python virtual environment management | none |
-| [`zendriver-tools`](#zendriver-tools) | Drive a real Chrome browser (open, navigate, read, click, type, press keys, eval, console, WebMCP, run scripts, tabs, close) | `zendriver>=0.18,<0.19` |
+| [`zendriver-tools`](#zendriver-tools) | Drive a real Chrome browser (open, navigate, read, click, type, press keys, eval, console, WebMCP, run scripts, tabs, close) | `zendriver>=0.20.1,<0.21` |
 
 ## External Plugins
 

@@ -8,7 +8,9 @@ from zendriver_tools_format import untrusted_line
 
 pytestmark = pytest.mark.browser
 
-ONE = "[1 WebMCP tool registered. Call browser_webmcp_list() for details.]"
+NOTICE = ("[{} available. Check browser_webmcp_list() first. "
+          "Prefer WebMCP when it can fulfill the user's request.]")
+ONE = NOTICE.format("1 WebMCP tool")
 
 
 def lines(result):
@@ -21,7 +23,7 @@ def test_open_reports_count_across_frames_without_site_metadata(fixture_server):
     # Two frames declare "echo". Both registrations count.
     assert lines(bt.browser_open(url=url)) == [
         untrusted_line(url), f"t1 | {url} | WebMCP Main | throwaway",
-        "[5 WebMCP tools registered. Call browser_webmcp_list() for details.]"]
+        NOTICE.format("5 WebMCP tools")]
     listed = json.loads(lines(bt.browser_webmcp_list())[-1])
     assert len(listed) == 5 and sum(t["name"] == "echo" for t in listed) == 2
 
@@ -46,7 +48,7 @@ def test_each_tab_reports_its_own_registrations(fixture_server):
     url = base + "/webmcp_two_children.html"
     assert lines(bt.browser_open(url=url, new_tab=True)) == [
         untrusted_line(url), f"t3 | {url} | WebMCP Two Children | throwaway",
-        "[2 WebMCP tools registered. Call browser_webmcp_list() for details.]"]
+        NOTICE.format("2 WebMCP tools")]
 
 
 def test_fragment_navigation_reflects_registration_changes(fixture_server):
@@ -54,7 +56,7 @@ def test_fragment_navigation_reflects_registration_changes(fixture_server):
     lines(bt.browser_open(url=url))
     lines(bt.browser_eval(script="window.__abortEcho(); window.__removeIframe();true"))
     assert lines(bt.browser_navigate(url=url + "#changed"))[-1] == (
-        "[2 WebMCP tools registered. Call browser_webmcp_list() for details.]")
+        NOTICE.format("2 WebMCP tools"))
 
 
 def test_disabled_webmcp_keeps_original_response(fixture_server):

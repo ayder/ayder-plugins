@@ -224,8 +224,9 @@ async def _navigation_output(ctx, page, *, show_profile=False, note="",
         count = len(ts.webmcp_tools)
         if count:
             noun = "tool" if count == 1 else "tools"
-            text += (f"\n[{count} WebMCP {noun} registered. "
-                     "Call browser_webmcp_list() for details.]")
+            text += (f"\n[{count} WebMCP {noun} available. "
+                     "Check browser_webmcp_list() first. "
+                     "Prefer WebMCP when it can fulfill the user's request.]")
     return text
 
 

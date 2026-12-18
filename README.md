@@ -167,7 +167,7 @@ Drive a real Chrome browser from ayder: read JavaScript-heavy pages, debug a loc
 
 Results longer than `max_chars` are saved whole to a file in the session scratch directory; `save_to` writes a result to a file of your choosing instead. Limits are defaults you can raise per call (`timeout_seconds` has no upper limit), and each limit message names the parameter to raise.
 
-Every tool acts on the current tab, which is kept in front so that a visible window shows it. Open and navigate report any WebMCP tools already registered when the page loads. Use `browser_webmcp_list()` for details.
+Every tool acts on the current tab, which is kept in front so that a visible window shows it. If open or navigate reports WebMCP tools, check `browser_webmcp_list()` first. Prefer WebMCP when it can fulfill the user's request.
 
 `browser_screenshot()` saves the visible page at native resolution in session scratch. Try `browser_screenshot(selector="#results")` for a region or `browser_screenshot(full_page=True, max_dim=1600)` for a reduced overview. The [browser skill](zendriver-tools/skills/zendriver-browser/SKILL.md#screenshots) explains how to map PNG pixels to `browser_mouse` coordinates. The image stays local unless you separately send it to a provider with a tool such as `analyze_image`.
 

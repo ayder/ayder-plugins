@@ -1,0 +1,9 @@
+[plugin]
+name = "claude-tools"
+version = "0.1.0"
+api_version = 1
+description = "Discover local Claude Code sessions and send an authorized prompt to one named session or PID"
+author = "ayder"
+
+[tools]
+definitions = "claude_cli_agent_definitions.py"

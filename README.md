@@ -8,6 +8,7 @@ Plugins maintained in this repository:
 
 | Plugin | Description | Dependencies |
 |---|---|---|
+| [`claude-tools`](claude-tools/README.md) | List local Claude Code sessions and send an authorized task with an optional reply | Claude Code with local peer protocol 1 |
 | [`python-tools`](#python-tools) | CST-based Python code editor | `libcst>=1.0` |
 | [`venv-tools`](#venv-tools) | Python virtual environment management | none |
 | [`zendriver-tools`](#zendriver-tools) | Drive a real Chrome browser (open, navigate, read, screenshot, click, mouse input, type, press keys, eval, console, WebMCP, run scripts, tabs, close) | `zendriver>=0.20.1,<0.21` |

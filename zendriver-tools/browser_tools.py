@@ -203,6 +203,31 @@ def _map_error(exc):
     return ToolError(f"browser error: {exc}", "execution")
 
 
+async def _navigation_output(ctx, page, *, show_profile=False, note="",
+                             later_only=False):
+    """Format standalone navigation results while the destination tab is pinned."""
+    url, title, kind = page
+    ts = state.acting()
+    if later_only:
+        note += (f"[console_max_entries={state.console_max_entries} applies to tabs "
+                 f"opened from now on; this tab keeps its last "
+                 f"{ts.console_buffer.maxlen} entries. Open a tab with "
+                 f"new_tab=true to use it here.]\n")
+    text = f"{untrusted_line(url)}\n{note}{ts.id} | {url} | {title}"
+    if show_profile:
+        text += f" | {kind}"
+    if state.webmcp_setting:
+        # Drain already delivered events only. No page queries, schemas or
+        # waiting for tools that a site might register later.
+        await zb.settle_webmcp(ctx.deadline)
+        count = len(ts.webmcp_tools)
+        if count:
+            noun = "tool" if count == 1 else "tools"
+            text += (f"\n[{count} WebMCP {noun} registered. "
+                     "Call browser_webmcp_list() for details.]")
+    return text
+
+
 def browser_open(url, profile=None, headless=None, console=None, webmcp=None,
                  device=None, new_tab=False, console_max_entries=None,
                  timeout_seconds=30):
@@ -229,15 +254,21 @@ def browser_open(url, profile=None, headless=None, console=None, webmcp=None,
     later_only = (console_max_entries is not None and not new_tab
                   and state.browser is not None)
     opened = {}
+
+    async def work(ctx):
+        page = await zb.open_work(
+            ctx, url=url, profile=profile, headless=headless, console=console,
+            webmcp=webmcp, device=device, new_tab=new_tab,
+            console_max_entries=console_max_entries, opened=opened)
+        note = ("" if lost is None else f"[Chrome was no longer running (exit "
+                f"code {lost}); started a new browser.]\n")
+        return await _navigation_output(ctx, page, show_profile=True, note=note,
+                                        later_only=later_only)
+
     try:
-        final_url, title, kind = state.run_call(
-            functools.partial(zb.open_work, url=url, profile=profile,
-                              headless=headless, console=console, webmcp=webmcp,
-                              device=device, new_tab=new_tab,
-                              console_max_entries=console_max_entries,
-                              opened=opened),
-            timeout_s=timeout_seconds, startup=True,
-            cleanup=process.cleanup_launch)
+        return ToolSuccess(state.run_call(
+            work, timeout_s=timeout_seconds, startup=True,
+            cleanup=process.cleanup_launch))
     except Exception as e:
         r = _map_error(e)
         tab = opened.get("id")
@@ -247,17 +278,6 @@ def browser_open(url, profile=None, headless=None, console=None, webmcp=None,
             return ToolError(f"{r} {tab} was opened and is now the current "
                              "tab.", r.category)
         return r
-    note = ("" if lost is None else f"[Chrome was no longer running (exit "
-            f"code {lost}); started a new browser.]\n")
-    ts = state.current()
-    if later_only and ts is not None:
-        note += (f"[console_max_entries={console_max_entries} applies to tabs "
-                 f"opened from now on; this tab keeps its last "
-                 f"{ts.console_buffer.maxlen} entries. Open a tab with "
-                 f"new_tab=true to use it here.]\n")
-    return ToolSuccess(f"{untrusted_line(final_url)}\n{note}"
-                       f"{state.current_tab_id()} | {final_url} | {title} | "
-                       f"{kind}")
 
 
 STARTED_NOTICE = ("[No browser was running; started one with "
@@ -277,24 +297,21 @@ def browser_navigate(url=None, timeout_seconds=30):
     lost = _forget_lost_browser()
     if lost is not None:
         return ToolError(lost_message(lost), "execution")
-    if state.browser is None:
-        try:
-            final_url, title, _kind = state.run_call(
-                functools.partial(zb.open_work, url=url, profile=None,
-                                  headless=None),
-                timeout_s=timeout_seconds, startup=True,
-                cleanup=process.cleanup_launch)
-        except Exception as e:
-            return _map_error(e)
-        return ToolSuccess(f"{untrusted_line(final_url)}\n{STARTED_NOTICE}\n"
-                           f"{state.current_tab_id()} | {final_url} | {title}")
+    starting = state.browser is None
+
+    async def work(ctx):
+        if starting:
+            page = await zb.open_work(ctx, url=url, profile=None, headless=None)
+            return await _navigation_output(ctx, page, note=STARTED_NOTICE + "\n")
+        page = await zb.navigate_work(ctx, url=url)
+        return await _navigation_output(ctx, page)
+
     try:
-        final_url, title, _kind = state.run_call(
-            functools.partial(zb.navigate_work, url=url),
-            timeout_s=timeout_seconds)
+        return ToolSuccess(state.run_call(
+            work, timeout_s=timeout_seconds, startup=starting,
+            cleanup=process.cleanup_launch if starting else None))
     except Exception as e:
         return _map_error(e)
-    return ToolSuccess(page_line(final_url, title))
 
 
 def _settle_note(notices, note=None):

@@ -89,8 +89,11 @@ def test_list_late_registration_no_sleep(fixture_server):
 
 def test_list_not_available(fixture_server, monkeypatch):
     monkeypatch.setattr(zb, "webmcp_flags", lambda w: [])  # test-only: no flag
-    assert isinstance(bt.browser_open(
-        url=fixture_server + "/webmcp_main.html", webmcp=True), ToolSuccess)
+    url = fixture_server + "/webmcp_main.html"
+    opened = bt.browser_open(url=url, webmcp=True)
+    assert isinstance(opened, ToolSuccess)
+    assert str(opened).splitlines() == [
+        untrusted_line(url), f"t1 | {url} | WebMCP Main | throwaway"]
     assert state.webmcp_setting is True
     r = _list()
     assert isinstance(r, ToolError)

@@ -1,0 +1,9 @@
+[plugin]
+name        = "image-tool"
+version     = "0.1.0"
+api_version = 1
+description = "Ask a vision model about local image files (screenshots, diagrams, photos) and get its text answer"
+author      = "ayder"
+
+[tools]
+definitions = "image_tool_definitions.py"

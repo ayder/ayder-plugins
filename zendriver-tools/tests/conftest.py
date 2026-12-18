@@ -57,6 +57,11 @@ class _QuietHandler(http.server.SimpleHTTPRequestHandler):
         pass
 
     def do_GET(self):
+        if self.path == "/__redirect_webmcp":
+            self.send_response(302)
+            self.send_header("Location", "/webmcp_instant.html")
+            self.end_headers()
+            return
         # /__hang: a response that never finishes while the test runs (a
         # page whose load never fires). Released when the server stops.
         if self.path.startswith("/__hang"):

@@ -587,7 +587,12 @@ async def _start_watching(b, exe):
         except BaseException:
             pass
         try:
-            stderr = (await util._read_process_stderr(proc)).strip()
+            # Since 0.18.1 zendriver drains stderr into a background buffer.
+            capture = getattr(b, "_process_stderr", None)
+            if capture is not None:
+                stderr = (await capture.get_text()).strip()
+            else:
+                stderr = (await util._read_process_stderr(proc)).strip()
         except Exception:
             stderr = ""
         printed = f": {stderr[:500]}" if stderr else ""

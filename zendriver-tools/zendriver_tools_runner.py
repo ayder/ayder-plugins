@@ -26,13 +26,14 @@ import urllib.parse
 import zendriver_tools_actions as actions
 import zendriver_tools_browser as zb
 import zendriver_tools_keys as zkeys
+import zendriver_tools_mouse as mouse
 import zendriver_tools_settle as zsettle
 import zendriver_tools_state as state
 import zendriver_tools_validation as v
 
 ACTIONS = ("goto", "wait_for", "eval", "read", "click", "type", "press",
            "settle", "webmcp_call", "for_each", "if", "repeat", "sleep",
-           "webmcp_list", "screenshot", "switch_tab")
+           "webmcp_list", "screenshot", "switch_tab", "wheel")
 COMMON = ("as", "name", "timeout_seconds", "retries", "retry_delay_seconds")
 NAVIGATING = ("click", "type", "press", "webmcp_call")
 # The keys an action takes besides its own and the common ones.
@@ -113,6 +114,7 @@ class _Checker:
         # Script order (L8): each step's position, counted as steps are
         # entered; a stored name is set once its step and the steps inside
         # it are done.
+        self.wheels = 0  # count actions visited, including unchosen branches
         self.position = 0
         self.set_at = {}       # name -> the earliest position it is set
         self.item_set_at = {}  # item name -> the earliest end of its loop
@@ -184,8 +186,14 @@ class _Checker:
                 hint = f"; did you mean {near}?" if near else ""
                 self.problem(where, f'unknown key "{k}" for {action}{hint}')
         self.common(step, where, action, path, loops)
+        wheels_before = self.wheels
         getattr(self, "a_" + action)(step, step[action], where, path, level,
                                      loops)
+
+        # Count only real steps visited by the recursive checker, never data
+        # such as an argument object with a key named "wheel".
+        if self.wheels > wheels_before and step.get("retries"):
+            self.problem(where, "retries could replay wheel input, retry an observation instead")
 
     def common(self, step, where, action, path, loops):
         t = step.get("timeout_seconds")
@@ -269,6 +277,24 @@ class _Checker:
     def a_read(self, step, value, where, *_):
         if value is not None:
             self.string(step, "read", where)
+
+    def a_wheel(self, step, value, where, *_):
+        self.wheels += 1
+        if "retry_delay_seconds" in step:
+            self.problem(where, "wheel does not accept retry_delay_seconds")
+        deferred = set()
+        if isinstance(value, dict):
+            for key, field in value.items():
+                if isinstance(field, str):
+                    if key == "selector":
+                        self.placeholders(field, where, "wheel.selector")
+                    elif PLACEHOLDER.fullmatch(field):
+                        self.placeholders(field, where, "wheel." + key)
+                        deferred.add(key)
+        try:
+            mouse.validate("wheel", value, deferred=deferred)
+        except v.ValidationError as e:
+            self.problem(where, f"wheel: {e}")
 
     def a_click(self, step, value, where, *_):
         self.string(step, "click", where)
@@ -1023,6 +1049,11 @@ class Runner:
             return None
 
     async def _failed(self, step, path, message, ends=None):
+        call = state.current_call
+        if "wheel" in step and call is not None and call.mouse_stage:
+            message = call.delivery_detail(message)
+            if call.mouse_pending:
+                ends = "run"  # no loop may absorb a possibly delivered wheel
         here = state.acting() if state.browser is not None else None
         return StepFailed({"step": path, "name": step.get("name"),
                            "iteration": self.vars.iteration(),
@@ -1083,6 +1114,7 @@ class Runner:
         - A click, key press, submit or WebMCP call goes on in the tab that
           opened the closed one, which is now current.
         - Another current tab may be unrelated, so the run stops there.
+        - A wheel always stops the run on closure, even with an opener.
         - A script (an eval step, an if or until condition) may not have
           caused the close, nor finished: its value is null, and the run
           stops (final re-check N3)."""
@@ -1101,6 +1133,8 @@ class Runner:
             raise await self._failed(
                 step, path, f"{text}. The run stopped. Call browser_open to "
                 "start a browser.", ends="browser")
+        if kind == "mouse wheel":
+            raise await self._failed(step, path, f"{text}. The run stopped.", ends="browser")
         parts = self._not_run(path)
         if kind == "script" and ("if" in step or "repeat" in step):
             # The condition's container did not finish either.
@@ -1152,7 +1186,7 @@ class Runner:
             sent = self._sent(call)
             closed, now = call.tab_closed
             if (_loose(step) and now is not None
-                    and (sent is None or sent[0] != "script")):
+                    and (sent is None or sent[0] not in ("script", "mouse wheel"))):
                 # The tab closed between steps, and this switch_tab says
                 # where the run goes (D52): it does not fail on it.
                 if sent is not None:
@@ -1258,6 +1292,8 @@ class Runner:
         call = state.current_call
         if call is not None:
             call.step = (step, path)
+            call.mouse_stage = None
+            call.mouse_pending = False
             call.sent = None
             call.loose = _loose(step)
         # The step runs as its own task, which a closing tab stops (D50).
@@ -1500,6 +1536,12 @@ class Runner:
             text, _url = await actions.read(
                 deadline, None if selector is None else sub(selector))
             return text
+        if action == "wheel":
+            fields = {key: sub(value) if key == "selector"
+                      else self.vars.substitute_arguments(value)
+                      for key, value in step["wheel"].items()}
+            mouse.validate("wheel", fields)
+            return await actions.mouse_action(deadline, "wheel", fields)
         if action == "click":
             url, _title = await actions.click(deadline, sub(step["click"]),
                                               nav)

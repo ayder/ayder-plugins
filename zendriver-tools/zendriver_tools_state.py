@@ -363,11 +363,18 @@ class CallCtx:
         # (kind, step) once the call's action was sent (D50 amended); step
         # is browser_run's (step, path) running then, else None.
         self.sent = None
+        self.mouse_stage = None  # survives cancellation and the synchronous timeout
+        self.mouse_pending = False
         self.step = None
         # The running step does not hold its tab (a switch_tab to "opener"
         # or an id, D52): a tab closing then hands the call over to the tab
         # that became current instead of failing it.
         self.loose = False
+
+    def delivery_detail(self, detail):
+        if not self.mouse_stage:
+            return detail
+        return f"{self.mouse_stage}. {detail}. Inspect the page before retrying"
 
     async def tab_closed_after(self, exc):
         """After the work failed with `exc`: True when the call's tab
@@ -458,7 +465,8 @@ def _run_call(work, *, timeout_s, startup=False, cleanup=None, pin=True):
                 raise exc
         # Never cancel fut: the loop-side guards invalidate late work, and
         # state-owned cleanup must finish regardless of this caller.
-        raise DeadlineExpired(ctx.waiting or "the call did not finish")
+        detail = ctx.waiting or "the call did not finish"
+        raise DeadlineExpired(ctx.delivery_detail(detail))
 
 
 async def _guarded(work, ctx, cleanup_end, startup, cleanup):

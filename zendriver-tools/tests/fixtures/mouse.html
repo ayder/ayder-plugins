@@ -1,0 +1,28 @@
+<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mouse</title>
+<style>
+body{margin:0;height:3200px}
+#target{position:absolute;left:30px;top:30px;width:180px;height:90px;padding:0;border:0}
+#target:hover{background:lime}
+#label{display:block;position:absolute;inset:0}
+#other{position:absolute;top:150px}
+#panel{position:absolute;left:30px;top:230px;width:250px;height:180px;overflow:auto}
+#sheet{height:1500px;width:1200px}
+#far{position:absolute;top:2300px}
+#canvas{position:absolute;left:30px;top:450px}
+</style>
+<button class="choice" hidden>hidden</button>
+<button id="target" class="choice"><span id="label">target</span></button>
+<button id="other" class="choice">other</button>
+<div id="panel"><div id="sheet"></div></div>
+<canvas id="canvas" width="150" height="80"></canvas>
+<button id="far">far away</button>
+<script>
+window.events=[];
+for (const type of ['mousemove','mousedown','mouseup','click','contextmenu','wheel']) {
+  document.addEventListener(type,e=>{
+    if(type==='contextmenu'||(type==='wheel'&&window.cancelWheel)) e.preventDefault();
+    events.push([type,e.target.id,e.isTrusted,e.clientX,e.clientY,e.button,e.buttons,e.deltaX,e.deltaY]);
+  },{passive:false});
+}
+</script>

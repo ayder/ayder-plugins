@@ -1,6 +1,6 @@
-"""Raw WebMCP commands and the toolResponded parser (zendriver 0.18 gaps, D29).
+"""Raw WebMCP commands and the toolResponded parser (zendriver 0.20.1 gaps, D29).
 
-zendriver 0.18 has no invokeTool/cancelInvocation bindings, and its
+zendriver 0.20.1 has no invokeTool/cancelInvocation bindings, and its
 InvocationStatus enum is Success/Canceled/Error — it rejects Chrome's
 "Completed" and drops every toolResponded event. This module sends the two
 commands as raw generators and registers an idempotent parser that accepts
@@ -85,7 +85,7 @@ def register_parser():
 class ToolsAdded:
     """WebMCP.toolsAdded keeping the raw tool dicts.
 
-    zendriver 0.18's Annotation parser keeps only readOnly/autosubmit and drops
+    zendriver 0.20.1's Annotation parser keeps only readOnly/autosubmit and drops
     untrustedContent/consequential/debugging, so the plugin preserves the raw
     tool JSON for faithful annotation mapping (spec §5.1).
     """
@@ -109,7 +109,7 @@ class RemovedTool:
 class ToolsRemoved:
     """WebMCP.toolsRemoved parsed from Chrome's slim {name, frameId} shape.
 
-    zendriver 0.18 parses these as full Tool objects and raises on the missing
+    zendriver 0.20.1 parses these as full Tool objects and raises on the missing
     ``description``, dropping the event; this accepts the slim shape so the live
     registry reflects unregistration (spec rev 2 §5.1, AC-W7).
     """

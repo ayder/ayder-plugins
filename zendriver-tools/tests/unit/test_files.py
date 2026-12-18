@@ -258,3 +258,12 @@ def test_spill_folder_that_cannot_be_made_raises(ctx):
     (ctx.scratch_dir / "browser").write_text("a file, not a folder")
     with pytest.raises(OSError):
         zf.write_spill(ctx, "browser_eval", "json", "x", NOW)
+
+
+def test_publish_complete_bytes_without_clobbering_a_late_file(tmp_path):
+    path = tmp_path / "shots" / "test.png"
+    zf.write_new_atomic(path, b"first")
+    with pytest.raises(FileExistsError):
+        zf.write_new_atomic(path, b"second")
+    assert path.read_bytes() == b"first"
+    assert list(path.parent.iterdir()) == [path]

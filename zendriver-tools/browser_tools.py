@@ -21,9 +21,11 @@ import zendriver_tools_browser as zb
 import zendriver_tools_chrome as chrome
 import zendriver_tools_files as zf
 import zendriver_tools_keys as zkeys
+import zendriver_tools_mouse as mouse
 import zendriver_tools_process as process
 import zendriver_tools_profiles as profiles
 import zendriver_tools_runner as zr
+import zendriver_tools_screenshot as shot
 import zendriver_tools_settle as zsettle
 import zendriver_tools_state as state
 import zendriver_tools_validation as v
@@ -185,6 +187,8 @@ def _map_error(exc):
     if isinstance(exc, (v.ValidationError, zf.SaveRefused,
                         profiles.ProfileError)):
         return ToolError(str(exc), "validation")
+    if isinstance(exc, mouse.MouseError):
+        return ToolError(str(exc), "execution")
     if isinstance(exc, actions.ActionError):
         return ToolError(str(exc), exc.category)
     if isinstance(exc, state.DeadlineExpired):
@@ -198,6 +202,30 @@ def _map_error(exc):
                         zb.StillShuttingDown, zb.ConfigMismatch)):
         return ToolError(str(exc), "execution")
     return ToolError(f"browser error: {exc}", "execution")
+
+
+async def _navigation_output(ctx, page, *, show_profile=False, note="",
+                             later_only=False):
+    """Format standalone navigation results while the destination tab is pinned."""
+    url, title, kind = page
+    ts = state.acting()
+    if later_only:
+        note += (f"[console_max_entries={state.console_max_entries} applies to tabs "
+                 f"opened from now on; this tab keeps its last "
+                 f"{ts.console_buffer.maxlen} entries. Open a tab with "
+                 f"new_tab=true to use it here.]\n")
+    text = f"{untrusted_line(url)}\n{note}{ts.id} | {url} | {title}"
+    if show_profile:
+        text += f" | {kind}"
+    if state.webmcp_setting:
+        # Drain already delivered events only. No page queries, schemas or
+        # waiting for tools that a site might register later.
+        await zb.settle_webmcp(ctx.deadline)
+        count = len(ts.webmcp_tools)
+        if count:
+            noun = "tool" if count == 1 else "tools"
+            text += f"\n[{count} WebMCP {noun} available.]"
+    return text
 
 
 def browser_open(url, profile=None, headless=None, console=None, webmcp=None,
@@ -226,15 +254,21 @@ def browser_open(url, profile=None, headless=None, console=None, webmcp=None,
     later_only = (console_max_entries is not None and not new_tab
                   and state.browser is not None)
     opened = {}
+
+    async def work(ctx):
+        page = await zb.open_work(
+            ctx, url=url, profile=profile, headless=headless, console=console,
+            webmcp=webmcp, device=device, new_tab=new_tab,
+            console_max_entries=console_max_entries, opened=opened)
+        note = ("" if lost is None else f"[Chrome was no longer running (exit "
+                f"code {lost}); started a new browser.]\n")
+        return await _navigation_output(ctx, page, show_profile=True, note=note,
+                                        later_only=later_only)
+
     try:
-        final_url, title, kind = state.run_call(
-            functools.partial(zb.open_work, url=url, profile=profile,
-                              headless=headless, console=console, webmcp=webmcp,
-                              device=device, new_tab=new_tab,
-                              console_max_entries=console_max_entries,
-                              opened=opened),
-            timeout_s=timeout_seconds, startup=True,
-            cleanup=process.cleanup_launch)
+        return ToolSuccess(state.run_call(
+            work, timeout_s=timeout_seconds, startup=True,
+            cleanup=process.cleanup_launch))
     except Exception as e:
         r = _map_error(e)
         tab = opened.get("id")
@@ -244,17 +278,6 @@ def browser_open(url, profile=None, headless=None, console=None, webmcp=None,
             return ToolError(f"{r} {tab} was opened and is now the current "
                              "tab.", r.category)
         return r
-    note = ("" if lost is None else f"[Chrome was no longer running (exit "
-            f"code {lost}); started a new browser.]\n")
-    ts = state.current()
-    if later_only and ts is not None:
-        note += (f"[console_max_entries={console_max_entries} applies to tabs "
-                 f"opened from now on; this tab keeps its last "
-                 f"{ts.console_buffer.maxlen} entries. Open a tab with "
-                 f"new_tab=true to use it here.]\n")
-    return ToolSuccess(f"{untrusted_line(final_url)}\n{note}"
-                       f"{state.current_tab_id()} | {final_url} | {title} | "
-                       f"{kind}")
 
 
 STARTED_NOTICE = ("[No browser was running; started one with "
@@ -274,24 +297,21 @@ def browser_navigate(url=None, timeout_seconds=30):
     lost = _forget_lost_browser()
     if lost is not None:
         return ToolError(lost_message(lost), "execution")
-    if state.browser is None:
-        try:
-            final_url, title, _kind = state.run_call(
-                functools.partial(zb.open_work, url=url, profile=None,
-                                  headless=None),
-                timeout_s=timeout_seconds, startup=True,
-                cleanup=process.cleanup_launch)
-        except Exception as e:
-            return _map_error(e)
-        return ToolSuccess(f"{untrusted_line(final_url)}\n{STARTED_NOTICE}\n"
-                           f"{state.current_tab_id()} | {final_url} | {title}")
+    starting = state.browser is None
+
+    async def work(ctx):
+        if starting:
+            page = await zb.open_work(ctx, url=url, profile=None, headless=None)
+            return await _navigation_output(ctx, page, note=STARTED_NOTICE + "\n")
+        page = await zb.navigate_work(ctx, url=url)
+        return await _navigation_output(ctx, page)
+
     try:
-        final_url, title, _kind = state.run_call(
-            functools.partial(zb.navigate_work, url=url),
-            timeout_s=timeout_seconds)
+        return ToolSuccess(state.run_call(
+            work, timeout_s=timeout_seconds, startup=starting,
+            cleanup=process.cleanup_launch if starting else None))
     except Exception as e:
         return _map_error(e)
-    return ToolSuccess(page_line(final_url, title))
 
 
 def _settle_note(notices, note=None):
@@ -334,6 +354,81 @@ def browser_read(selector=None, max_chars=20000, timeout_seconds=30,
                                 note=_settle_note(notices),
                                 overwrite=overwrite,
                                 preview_chars=preview_chars))
+
+
+def browser_screenshot(selector=None, full_page=False, max_dim=None,
+                       save_to=None, overwrite=False, timeout_seconds=30,
+                       project_ctx=None):
+    try:
+        v.check_timeout(timeout_seconds)
+        shot.validate(selector, full_page, max_dim, save_to, overwrite)
+        _require_browser()
+        target = shot.destination(project_ctx, save_to, overwrite)
+    except _INVALID as e:
+        return _err(e)
+
+    async def work(ctx):
+        return await shot.capture(ctx, selector, full_page, max_dim)
+
+    try:
+        data, receipt = state.run_call(work, timeout_s=timeout_seconds)
+    except Exception as e:
+        return _map_error(e)
+    try:
+        if shot.destination(project_ctx, save_to or str(target), overwrite) != target:
+            raise zf.SaveRefused("screenshot destination changed during capture")
+        if overwrite:
+            zf.write_replace(target, data)
+        else:
+            zf.write_new_atomic(target, data)
+    except zf.SaveRefused as e:
+        return _err(e)
+    except OSError as e:
+        return ToolError(f"could not save screenshot: {e.strerror or e}", "execution")
+    receipt["path"] = str(target)
+    receipt["hint"] = ("Open the local PNG or, if available and authorized, "
+                       "pass its path to analyze_image.")
+    header = zf.replace_surrogates(untrusted_line(receipt["url"]))
+    return ToolSuccess(header + "\n" + zf.json_text(receipt))
+
+
+def browser_mouse(action=None, selector=mouse.UNSET, x=mouse.UNSET, y=mouse.UNSET,
+                  button=mouse.UNSET, delta_x=mouse.UNSET, delta_y=mouse.UNSET,
+                  timeout_seconds=30, navigation_start_seconds=mouse.UNSET):
+    fields = dict(selector=selector, x=x, y=y, button=button,
+                  delta_x=delta_x, delta_y=delta_y)
+    fields = {k: n for k, n in fields.items() if n is not mouse.UNSET}
+    try:
+        mouse.validate(action, fields)
+        v.check_timeout(timeout_seconds)
+        if navigation_start_seconds is mouse.UNSET:
+            navigation_start_seconds = 0.3
+        elif action != "click":
+            raise v.ValidationError("navigation_start_seconds is only for click")
+        v.check_navigation_start(navigation_start_seconds)
+        _require_browser()
+    except v.ValidationError as e:
+        return _err(e)
+
+    call = None
+
+    async def work(ctx):
+        nonlocal call
+        call = ctx
+        receipt = await actions.mouse_action(ctx.deadline, action, fields,
+                                             navigation_start_seconds)
+        url, title = await actions._page(ctx.ts.tab)
+        return (f"{untrusted_line(url)}\n{receipt['tab']} | {url} | {title}\n"
+                f"{mouse.describe(receipt)}")
+
+    try:
+        return ToolSuccess(zf.replace_surrogates(state.run_call(work, timeout_s=timeout_seconds)))
+    except Exception as e:
+        result = _map_error(e)
+        if (result.is_error and call and call.mouse_stage
+                and call.mouse_stage not in str(result)):
+            return ToolError(call.delivery_detail(str(result)), result.category)
+        return result
 
 
 def browser_click(selector=None, timeout_seconds=30,

@@ -54,17 +54,19 @@ model   = "qwen3-vl-plus"   # optional: a vision model that profile's endpoint s
 
 ### Supported endpoints
 
-Any OpenAI-compatible chat completions endpoint: profiles with driver `openai`, `deepseek` or `horizon` use their `base_url`. Driver `ollama` uses `<base_url>/v1`.
+Use the final OpenAI-compatible chat completions endpoint. Set an explicit `base_url` without embedded credentials in each file-based profile. Missing profiles and invalid configuration stop the call.
+
+For compatible endpoints, profiles with driver `openai`, `deepseek` or `horizon` use their `base_url`. Driver `ollama` uses `<base_url>/v1`.
 
 Profiles on a native driver (`anthropic`, `google`, `qwen`/`dashscope`, `glm`/`zhipu`) are refused. Point `profile` at an OpenAI-compatible profile instead. Anthropic and Gemini both offer OpenAI-compatible endpoints.
 
 ## Images
 
-Files are sent as stored: no resizing, no re-encoding, metadata (EXIF, GPS) included.
+The request includes the prompt and the file paths as supplied, including absolute paths. Files are sent as stored: no resizing, no re-encoding, metadata (EXIF, GPS) included.
 
 - **Formats:** PNG, JPEG, WebP and GIF, the formats OpenAI and Anthropic both accept. The type is read from the file's bytes, not its name. Other files (BMP, TIFF, HEIC, AVIF, PDF, SVG) are refused, not converted.
 - **Location:** inside the project or ayder's session scratch folder, the same rule as ayder's file tools.
-- **Size:** an image over `max_image_bytes`, or a call over `max_request_bytes`, is refused before anything is sent. The error gives each image's size.
+- **Size:** an image over `max_image_bytes`, or a call over `max_request_bytes`, is refused before file contents are loaded. Only regular files are accepted. The error gives each image's size.
 - **Endpoint limits:** limits other than bytes, such as Anthropic's 8000 px or OpenAI's non-animated GIFs, come back as the endpoint's own error.
 
 The defaults are the largest sizes the common endpoints all accept (checked 2026-12-08):
@@ -82,8 +84,8 @@ If your endpoint accepts more, raise `max_image_bytes` and `max_request_bytes`.
 
 - `analyze_image` sends local file contents to a network endpoint. It has the `http` permission, so ayder asks before it runs, unless you have allowed it.
 - It is unavailable in safe mode.
-- One call makes one request with no retry; a failure goes back to the agent, which can call again.
-- Errors never contain the API key or image data.
+- The tool sends one request. It skips retries and refuses redirects to keep images at the chosen endpoint.
+- The tool redacts the configured API key, image data URLs and exact base64 echoes of the submitted images from answers and errors.
 
 ## Tests
 

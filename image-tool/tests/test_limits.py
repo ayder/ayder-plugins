@@ -74,3 +74,24 @@ def test_images_over_the_request_limit_together_are_refused(call, config, endpoi
     for path in images:
         assert f"{path}: file 30000 bytes" in text
     assert endpoint.requests == []
+
+
+def test_refused_batch_is_not_buffered(call, config, endpoint, workdir):
+    import tracemalloc
+
+    image = workdir / "big.png"
+    image.write_bytes(png_bytes(size=AT_LIMIT))
+    batch = [str(image)] * 6
+    if tracemalloc.is_tracing():
+        # Avoid resetting tracing started by the test runner.
+        import pytest
+        pytest.skip("needs an isolated allocation measurement")
+    tracemalloc.start()
+    try:
+        result = call(paths=batch, prompt="?")
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert result.is_error and "max_request_bytes" in str(result)
+    assert peak < AT_LIMIT
+    assert endpoint.requests == []

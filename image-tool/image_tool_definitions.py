@@ -12,7 +12,8 @@ TOOL_DEFINITIONS: Tuple[ToolDefinition, ...] = (
             "runs as a separate request: it sees only the images and your prompt, "
             "not this conversation, so put everything it needs in the prompt (what "
             "to look for, the question, the answer format). The files are sent as "
-            "stored to the vision endpoint configured for image-tool. Accepted "
+            "stored, with their supplied paths and metadata, to the vision "
+            "endpoint configured for image-tool. Accepted "
             "formats: PNG, JPEG, WebP, GIF."
         ),
         description_template="Asking a vision model about {paths}",

@@ -198,6 +198,7 @@ class FakeEndpoint:
         self.requests: list[dict] = []
         self.answer = "A red square."
         self.status = 200
+        self.redirect = None
         self.error_body: dict | None = None
         self.hang = threading.Event()   # set: never answer while it is set
         self.release = threading.Event()
@@ -238,6 +239,8 @@ class FakeEndpoint:
             def _send(self, status, payload):
                 data = json.dumps(payload).encode()
                 self.send_response(status)
+                if endpoint.redirect:
+                    self.send_header("Location", endpoint.redirect)
                 self.send_header("Content-Type", "application/json")
                 self.send_header("Content-Length", str(len(data)))
                 self.end_headers()

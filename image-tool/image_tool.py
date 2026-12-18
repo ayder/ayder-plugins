@@ -4,12 +4,14 @@ The images and the prompt go to a vision model in their own request; only the
 model's text answer comes back into the conversation.
 """
 import base64
+import os
 import re
+import stat
 from dataclasses import dataclass
 from pathlib import Path
 
 import openai
-from openai import OpenAI
+from openai import DefaultHttpxClient, OpenAI
 
 from ayder_cli.core.context import PathOutsideSandboxError
 from ayder_cli.core.result import ToolError, ToolSuccess
@@ -28,6 +30,13 @@ _FORMAT_NAMES = {
     "image/webp": "WebP",
     "image/gif": "GIF",
 }
+
+
+@dataclass(frozen=True)
+class _File:
+    given: str
+    path: Path
+    size: int
 
 
 @dataclass(frozen=True)
@@ -88,19 +97,39 @@ def human_size(n: int) -> str:
     return f"{n / (1024 * 1024):.1f} MB"
 
 
-def _read_image(given: str, project_ctx) -> _Image:
+def _inspect_file(given: str, project_ctx) -> _File:
     try:
-        path = (project_ctx.validate_path(given) if project_ctx is not None
-                else Path(given).expanduser().resolve())
+        path = project_ctx.validate_path(given)
+        info = path.stat()
     except PathOutsideSandboxError as e:
         raise _Refused(ToolError(f"Security Error: {e}", "security")) from None
-    if not path.exists():
-        raise _Refused(ToolError(f"Image not found: {given}", "validation"))
-    if path.is_dir():
+    except FileNotFoundError:
+        raise _Refused(ToolError(f"Image not found: {given}", "validation")) from None
+    except (OSError, ValueError) as e:
+        raise _Refused(ToolError(f"Cannot inspect {given}: {e}", "validation")) from None
+    if stat.S_ISDIR(info.st_mode):
         raise _Refused(ToolError(f"{given} is a directory, not an image file.",
                                  "validation"))
+    if not stat.S_ISREG(info.st_mode):
+        raise _Refused(ToolError(f"{given} is not a regular file.", "validation"))
+    return _File(given, path, info.st_size)
+
+
+def _open_input(path, flags):
+    # A replacement symlink or pipe must not redirect or stall the read.
+    return os.open(path, flags | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
+
+
+def _read_image(source: _File) -> _Image:
+    given = source.given
     try:
-        data = path.read_bytes()
+        with open(source.path, "rb", opener=_open_input) as stream:
+            current = os.fstat(stream.fileno())
+            if not stat.S_ISREG(current.st_mode) or current.st_size != source.size:
+                raise _Refused(ToolError(f"{given} changed before reading.", "validation"))
+            data = stream.read(source.size + 1)
+            if len(data) != source.size:
+                raise _Refused(ToolError(f"{given} changed while reading.", "validation"))
     except OSError as e:
         raise _Refused(ToolError(f"Cannot read {given}: {e.strerror}",
                                  "validation")) from None
@@ -118,14 +147,14 @@ def base64_size(n: int) -> int:
     return 4 * ((n + 2) // 3)
 
 
-def _size_line(image: _Image) -> str:
-    n = len(image.data)
+def _size_line(image: _File) -> str:
+    n = image.size
     return (f"- {image.given}: file {n} bytes ({human_size(n)}), "
             f"base64 {base64_size(n)} bytes")
 
 
-def _check_limits(images: list[_Image], settings) -> None:
-    over = [im for im in images if base64_size(len(im.data)) > settings.max_image_bytes]
+def _check_limits(images: list[_File], settings) -> None:
+    over = [im for im in images if base64_size(im.size) > settings.max_image_bytes]
     if over:
         raise _Refused(ToolError(
             f"Image too large to send: its base64 size is over max_image_bytes "
@@ -133,7 +162,7 @@ def _check_limits(images: list[_Image], settings) -> None:
             + "\n".join(_size_line(im) for im in over)
             + f"\nNothing was sent. If your endpoint accepts larger images, raise "
             f"max_image_bytes in {settings.path}.", "validation"))
-    total = sum(base64_size(len(im.data)) for im in images)
+    total = sum(base64_size(im.size) for im in images)
     if total > settings.max_request_bytes:
         raise _Refused(ToolError(
             f"Images too large to send together: {total} bytes as base64, over "
@@ -154,12 +183,21 @@ def _request_content(prompt: str, images: list[_Image]) -> list[dict]:
     return content
 
 
-def _clean(text: str, endpoint) -> str:
-    """Endpoint text for a result: no image data, no API key, one line, short."""
+def _redact(text: str, endpoint, images: list[_Image]) -> str:
+    """Preserve answer formatting while removing echoed request data."""
     text = _DATA_URL.sub("data:<image>", text)
-    text = _LONG_BASE64.sub("<base64>", text)
-    if len(endpoint.api_key) >= 8:   # shorter ones are placeholders ("ollama")
+    for image in images:
+        if base64_size(len(image.data)) <= len(text):
+            encoded = base64.b64encode(image.data).decode("ascii")
+            text = text.replace(encoded, "<base64>")
+    if endpoint.api_key:
         text = text.replace(endpoint.api_key, "<api key>")
+    return text
+
+
+def _clean(text: str, endpoint, images: list[_Image]) -> str:
+    """Keep endpoint diagnostics short and on one line."""
+    text = _LONG_BASE64.sub("<base64>", _redact(text, endpoint, images))
     text = " ".join(text.split())
     if len(text) > _MESSAGE_LIMIT:
         text = text[:_MESSAGE_LIMIT] + "..."
@@ -184,7 +222,8 @@ def _answer_text(response) -> str:
     message = getattr(choices[0], "message", None) if choices else None
     content = getattr(message, "content", None)
     if isinstance(content, list):   # some endpoints answer in parts
-        content = "".join(p.get("text", "") for p in content if isinstance(p, dict))
+        content = "".join(p["text"] for p in content
+                          if isinstance(p, dict) and isinstance(p.get("text"), str))
     return content.strip() if isinstance(content, str) else ""
 
 
@@ -193,32 +232,34 @@ def _send(prompt: str, images: list[_Image], settings, endpoint) -> ToolSuccess 
     who = f"model {endpoint.model}, profile {endpoint.profile}"
     # One attempt: a failure goes back to the agent, which can call again.
     try:
-        client = OpenAI(base_url=endpoint.url, api_key=endpoint.api_key or "none",
-                        timeout=settings.timeout_seconds, max_retries=0)
-        response = client.chat.completions.create(
-            model=endpoint.model,
-            messages=[{"role": "user", "content": _request_content(prompt, images)}],
-        )
+        # A 307/308 redirect could forward the image to another endpoint.
+        with OpenAI(base_url=endpoint.url, api_key=endpoint.api_key or "none",
+                    timeout=settings.timeout_seconds, max_retries=0,
+                    http_client=DefaultHttpxClient(follow_redirects=False)) as client:
+            response = client.chat.completions.create(
+                model=endpoint.model,
+                messages=[{"role": "user", "content": _request_content(prompt, images)}],
+            )
+        answer = _redact(_answer_text(response), endpoint, images)
     except openai.APITimeoutError:
         return ToolError(
             f"{where.capitalize()} did not answer within {settings.timeout_seconds} "
             f"seconds ({who}). Raise timeout_seconds in {settings.path} for a slow "
             "model.", "execution")
     except openai.APIConnectionError as e:
-        reason = _clean(str(e.__cause__ or e), endpoint)
+        reason = _clean(str(e.__cause__ or e), endpoint, images)
         return ToolError(f"Cannot reach {where} ({who}): {reason}", "execution")
     except openai.APIStatusError as e:
         text = (f"{where.capitalize()} refused the request: HTTP {e.status_code}: "
-                f"{_clean(_status_message(e), endpoint)} ({who}).")
+                f"{_clean(_status_message(e), endpoint, images)} ({who}).")
         if e.status_code == 400:
             text += (f" If this model does not accept images, set profile and model "
                      f"in {settings.path} to a vision model.")
         return ToolError(text, "execution")
     except Exception as e:  # noqa: BLE001 - keep image data and the key out of ayder's traceback log
         return ToolError(f"The vision request to {endpoint.host} failed ({who}): "
-                         f"{type(e).__name__}: {_clean(str(e), endpoint)}", "execution")
+                         f"{type(e).__name__}: {_clean(str(e), endpoint, images)}", "execution")
 
-    answer = _answer_text(response)
     if not answer:
         return ToolError(f"The vision model returned an empty answer ({who}).",
                          "execution")
@@ -238,6 +279,8 @@ def analyze_image(
 ) -> ToolSuccess | ToolError:
     """``app`` is ayder's TUI handle, injected when present: its profile and
     model are the session's live choice (/provider, /model)."""
+    if project_ctx is None:
+        return ToolError("A project context is required to validate image paths.", "security")
     if isinstance(paths, str):
         paths = [paths]
     if not (isinstance(paths, list) and paths
@@ -252,8 +295,9 @@ def analyze_image(
     except SettingsError as e:
         return ToolError(str(e), "validation")
     try:
-        images = [_read_image(given, project_ctx) for given in paths]
-        _check_limits(images, settings)
+        files = [_inspect_file(given, project_ctx) for given in paths]
+        _check_limits(files, settings)
+        images = [_read_image(source) for source in files]
     except _Refused as refused:
         return refused.error
     return _send(prompt, images, settings, endpoint)

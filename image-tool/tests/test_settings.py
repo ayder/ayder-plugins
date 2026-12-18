@@ -36,6 +36,7 @@ def test_unknown_setting_is_named(call, config, endpoint, png_file):
     ("max_image_bytes", 1.5),
     ("max_request_bytes", 0),
     ("timeout_seconds", 0),
+    ("timeout_seconds", float("inf")),
     ("timeout_seconds", "slow"),
     ("timeout_seconds", False),
     ("profile", ""),
@@ -109,3 +110,39 @@ def test_profile_without_a_model(call, ayder_home, endpoint, png_file):
     result = call(paths=[str(png_file)], prompt="?")
 
     _refused(result, endpoint, "Profile 'vision' names no model")
+
+
+@pytest.mark.parametrize("profiles, reason", [
+    ({}, "no .*llm.missing"),
+    ({"missing": {"driver": "openai", "model": "vision"}}, "base_url"),
+])
+def test_missing_destination_never_defaults_to_localhost(
+        ayder_home, registry, profiles, reason):
+    # Check routing before transport. A fallback would hit a real localhost service.
+    from image_tool_settings import SettingsError, load_settings, resolve_endpoint
+
+    ayder_home.write("missing", profiles)
+    with pytest.raises(SettingsError, match=reason):
+        resolve_endpoint(load_settings())
+
+
+def test_unreadable_config_is_not_regenerated(call, config, endpoint, png_file):
+    config.config_path.write_text('invalid = [')
+    result = call(paths=[str(png_file)], prompt="?")
+    _refused(result, endpoint, str(config.config_path))
+    assert config.config_path.read_text() == 'invalid = ['
+
+
+def test_settings_directory_does_not_fall_back_to_chat(call, config, endpoint, png_file):
+    config.settings_path.mkdir()
+    result = call(paths=[str(png_file)], prompt="?")
+    _refused(result, endpoint, str(config.settings_path))
+
+
+def test_url_password_is_not_disclosed(call, ayder_home, endpoint, png_file):
+    ayder_home.write("vision", {"vision": {
+        "driver": "openai", "base_url": endpoint.url.replace("://", "://u:private@"),
+        "api_key": API_KEY, "model": "m"}})
+    result = call(paths=[str(png_file)], prompt="?")
+    _refused(result, endpoint, "base_url")
+    assert "private" not in str(result)

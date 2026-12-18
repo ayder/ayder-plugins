@@ -85,3 +85,15 @@ def test_empty_paths_or_prompt(call, config, endpoint, arguments, expected):
     result = call(**arguments)
 
     _refused(result, endpoint, expected)
+
+
+def test_special_file_is_refused(call, config, endpoint, workdir, monkeypatch):
+    import socket
+
+    if not hasattr(socket, "AF_UNIX"):
+        pytest.skip("requires a Unix socket")
+    monkeypatch.chdir(workdir)  # keep the socket address short
+    with socket.socket(socket.AF_UNIX) as local:
+        local.bind("sock")
+        result = call(paths=[str(workdir / "sock")], prompt="?")
+    _refused(result, endpoint, "regular file")

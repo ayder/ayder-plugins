@@ -94,3 +94,36 @@ def test_empty_answer(call, config, endpoint, image, answer):
 
     assert result.is_error, result
     assert f"empty answer (model {MODEL}, profile vision)" in str(result)
+
+
+@pytest.mark.parametrize("status", [200, 400])
+def test_echoed_key_and_image_are_removed_even_for_short_values(
+        call, ayder_home, endpoint, image, status):
+    short_key = "key-123"
+    ayder_home.write("test", {"test": {
+        "driver": "openai", "base_url": endpoint.url,
+        "api_key": short_key, "model": MODEL}})
+    raw = base64.b64encode(image.read_bytes()).decode()
+    message = f"Details\n\n{short_key} data:image/png;base64,{raw} or {raw}"
+    endpoint.status = status
+    endpoint.answer = message
+    endpoint.error_body = {"error": {"message": message}}
+
+    result = call(paths=[str(image)], prompt="?")
+
+    assert result.is_success == (status == 200)
+    assert "Details" in str(result)
+    assert short_key not in str(result)
+    _assert_no_secrets(result, image)
+    if status == 200:
+        assert "Details\n\n" in str(result)
+
+
+def test_redirect_does_not_repost_image(call, config, endpoint, image):
+    endpoint.status = 307
+    endpoint.redirect = endpoint.base + "/other"
+
+    result = call(paths=[str(image)], prompt="?")
+
+    assert result.is_error and "307" in str(result)
+    assert [r["path"] for r in endpoint.requests] == ["/v1/chat/completions"]

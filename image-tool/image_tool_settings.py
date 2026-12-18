@@ -3,6 +3,7 @@
 Settings live in ``image-tool.toml`` beside ayder's ``config.toml``. ayder's
 config module globals are read at call time, so ``ayder -c <file>`` applies.
 """
+import math
 import tomllib
 from dataclasses import dataclass
 from pathlib import Path
@@ -62,15 +63,17 @@ def _is_number(value) -> bool:
 
 def load_settings() -> Settings:
     path = settings_path()
-    data: dict = {}
-    if path.is_file():
-        try:
-            with open(path, "rb") as f:
-                data = tomllib.load(f)
-        except tomllib.TOMLDecodeError as e:
-            raise SettingsError(f"{path} is not valid TOML: {e}") from None
-        except OSError as e:
-            raise SettingsError(f"Cannot read {path}: {e.strerror}") from None
+    try:
+        with path.open("rb") as f:
+            data = tomllib.load(f)
+    except FileNotFoundError:
+        if path.is_symlink():
+            raise SettingsError(f"Cannot read {path}: broken symlink.") from None
+        data = {}
+    except (tomllib.TOMLDecodeError, UnicodeDecodeError) as e:
+        raise SettingsError(f"{path} is not valid TOML: {e}") from None
+    except OSError as e:
+        raise SettingsError(f"Cannot read {path}: {e.strerror}") from None
 
     unknown = sorted(set(data) - set(_ALL_KEYS))
     if unknown:
@@ -85,7 +88,8 @@ def load_settings() -> Settings:
         if not (isinstance(values[key], int) and not isinstance(values[key], bool)
                 and values[key] > 0):
             raise SettingsError(f"{path}: {key} must be a positive whole number of bytes.")
-    if not (_is_number(values["timeout_seconds"]) and values["timeout_seconds"] > 0):
+    timeout = values["timeout_seconds"]
+    if not (_is_number(timeout) and 0 < timeout < math.inf):
         raise SettingsError(f"{path}: timeout_seconds must be a positive number.")
 
     return Settings(
@@ -111,19 +115,6 @@ def _reason(error: Exception) -> str:
     return type(error).__name__
 
 
-def _session_provider(config_path: Path) -> str:
-    """``[app] provider`` as written. ayder's load_config() would answer its
-    default provider for a config it cannot validate."""
-    try:
-        with open(config_path, "rb") as f:
-            app = tomllib.load(f).get("app")
-        if isinstance(app, dict) and isinstance(app.get("provider"), str):
-            return app["provider"]
-    except (OSError, tomllib.TOMLDecodeError):
-        pass
-    return ayder_config.load_config().provider
-
-
 _LIVE_FIELDS = ("provider", "driver", "base_url", "api_key", "model")
 
 
@@ -142,23 +133,39 @@ def _live_session(app) -> tuple | None:
 def _profile_from_file(settings: Settings):
     """The profile named in settings, else [app] provider, read by ayder."""
     config_path = ayder_config.CONFIG_PATH
+    # ayder can regenerate invalid config and synthesize a default profile
+    # when none exists. Verify the destination before invoking its loader.
+    try:
+        with config_path.open("rb") as f:
+            data = tomllib.load(f)
+    except (OSError, ValueError):
+        raise SettingsError(f"Cannot read a valid profile from {config_path}.") from None
+    app = data.get("app")
     if settings.profile:
         name, source = settings.profile, f"profile in {settings.path}"
     else:
-        name, source = _session_provider(config_path), f"[app] provider in {config_path}"
+        name = app.get("provider") if isinstance(app, dict) else None
+        source = f"[app] provider in {config_path}"
+        if not isinstance(name, str) or not name.strip():
+            raise SettingsError(f"Set {source} or profile in {settings.path}.")
 
-    # ayder falls back to its default profile for an unknown name; that would
-    # send the images somewhere the user did not choose.
-    profiles = ayder_config.list_provider_profiles()
+    llm = data.get("llm")
+    if not isinstance(llm, dict):
+        llm = {}
+    profiles = sorted(k for k, v in llm.items() if isinstance(v, dict))
     if name not in profiles:
         raise SettingsError(
             f"Profile '{name}' ({source}) has no [llm.{name}] section in "
             f"{config_path}. Available profiles: {', '.join(profiles)}.")
     try:
-        return ayder_config.load_config_for_provider(name)
+        cfg = ayder_config.load_config_for_provider(name)
     except Exception as e:  # noqa: BLE001 - any profile ayder rejects stops the call
         raise SettingsError(
             f"Profile '{name}' in {config_path} cannot be used: {_reason(e)}") from None
+    if cfg.provider != name or (cfg.driver not in NATIVE_DRIVERS
+                                and cfg.base_url != llm[name].get("base_url")):
+        raise SettingsError(f"Check profile '{name}' and its base_url in {config_path}.")
+    return cfg
 
 
 def resolve_endpoint(settings: Settings, app=None) -> Endpoint:
@@ -182,6 +189,13 @@ def resolve_endpoint(settings: Settings, app=None) -> Endpoint:
         raise SettingsError(
             f"Profile '{name}' has no base_url. Set one in its [llm.{name}] section, "
             f"or set profile in {settings.path} to another profile.")
+    try:
+        parsed = urlsplit(url)
+        valid = parsed.hostname and parsed.username is None
+    except ValueError:
+        valid = False
+    if not valid:
+        raise SettingsError(f"Profile '{name}' needs a valid base_url without credentials.")
     if cfg.driver == "ollama" and not url.endswith("/v1"):
         url += "/v1"   # Ollama's OpenAI-compatible API
 

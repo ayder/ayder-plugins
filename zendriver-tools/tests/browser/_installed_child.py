@@ -43,6 +43,9 @@ out["after_failure"] = None if st is None else {
 # 2. Real Chrome through the same registry.
 out["open"] = call("browser_open", {"url": url})
 out["eval"] = call("browser_eval", {"script": "1 + 1"})
+out["hover"] = call("browser_mouse", {"action": "hover", "selector": "#btn"})
+out["wheel"] = call("browser_run", {"script": {"steps": [
+    {"wheel": {"x": 2, "y": 2, "delta_y": 40}, "as": "receipt"}]}})
 out["close"] = call("browser_close", {})
 
 out["module_files"] = {

@@ -35,7 +35,7 @@ def test_registry_smoke(tmp_path, staged_project):
     assert r.returncode == 0, r.stderr
     out = json.loads(r.stdout.strip().splitlines()[-1])
     assert out["names"] == ["browser_click", "browser_close", "browser_console",
-                            "browser_eval", "browser_navigate",
+                            "browser_eval", "browser_mouse", "browser_navigate",
                             "browser_open", "browser_press", "browser_read",
                             "browser_run", "browser_tabs", "browser_type",
                             "browser_webmcp_call",
@@ -45,6 +45,7 @@ def test_registry_smoke(tmp_path, staged_project):
         "browser_navigate": ["http", True],
         "browser_read": ["r", False],
         "browser_click": ["x", True],
+        "browser_mouse": ["x", True],
         "browser_type": ["x", True],
         "browser_press": ["x", True],
         "browser_eval": ["x", True],

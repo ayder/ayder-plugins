@@ -20,6 +20,7 @@ from types import SimpleNamespace
 import zendriver_tools_browser as zb
 import zendriver_tools_eval as zeval
 import zendriver_tools_keys as zkeys
+import zendriver_tools_mouse as mouse
 import zendriver_tools_settle as zsettle
 import zendriver_tools_state as state
 import zendriver_tools_validation as v
@@ -97,6 +98,16 @@ async def read(deadline, selector=None):
         if remaining <= 0:
             raise state.DeadlineExpired(f"selector {selector!r} not found")
         await asyncio.sleep(min(0.1, remaining))
+
+
+async def mouse_action(deadline, action, fields, navigation_start_seconds=0.3):
+    async def send():
+        return await mouse.dispatch(deadline, action, fields)
+
+    if action == "click":
+        return await zb.wait_after_action(state.tab, deadline, send,
+                                          navigation_start_seconds)
+    return await send()
 
 
 async def click(deadline, selector, navigation_start_seconds=0.3):

@@ -41,6 +41,7 @@ def _lost(r):
     lambda: bt.browser_read(),
     lambda: bt.browser_eval(script="1"),
     lambda: bt.browser_click(selector="h1"),
+    lambda: bt.browser_mouse(action="click", selector="h1"),
     lambda: bt.browser_console(),
     lambda: bt.browser_navigate(url="about:blank"),
     lambda: bt.browser_run(script={"steps": [{"eval": "1"}]}),

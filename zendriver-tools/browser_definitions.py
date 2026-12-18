@@ -285,6 +285,42 @@ TOOL_DEFINITIONS: Tuple[ToolDefinition, ...] = (
         max_result_chars=0,
     ),
     ToolDefinition(
+        name="browser_mouse",
+        description=(
+            "Send trusted Chrome mouse input to a CSS selector or both x and y "
+            "in viewport CSS pixels. Use hover for menus, click for left or "
+            "right click, wheel for one unscaled delta. Supply only fields for "
+            "that action. Coordinates never scroll into view. The receipt "
+            "confirms dispatch only. Inspect the page before retrying."
+        ),
+        parameters=_params(
+            {
+                "action": {"type": "string", "enum": ["click", "hover", "wheel"]},
+                "selector": {"type": "string", "description":
+                             "First rendered CSS match instead of x and y."},
+                "x": {"type": "number", "minimum": 0,
+                      "description": "Viewport x with y. Omit selector."},
+                "y": {"type": "number", "minimum": 0,
+                      "description": "Viewport y with x. Omit selector."},
+                "button": {"type": "string", "enum": ["left", "right"],
+                           "description": "Click only, defaults to left."},
+                "delta_x": {"type": "number", "description":
+                            "Wheel only, positive right. One delta must be nonzero."},
+                "delta_y": {"type": "number", "description":
+                            "Wheel only, positive down. One delta must be nonzero."},
+                "timeout_seconds": _TIMEOUT,
+                "navigation_start_seconds": dict(
+                    _NAVIGATION_START, description="Click only. " +
+                    _NAVIGATION_START["description"]),
+            },
+            ["action"],
+        ),
+        func_ref="browser_tools:browser_mouse",
+        tags=("browser",),
+        permission="x",
+        safe_mode_blocked=True,
+    ),
+    ToolDefinition(
         name="browser_click",
         description=(
             "Click the first visible element matching a CSS selector. Waits "
@@ -602,7 +638,8 @@ TOOL_DEFINITIONS: Tuple[ToolDefinition, ...] = (
             "script is {\"steps\": [...], \"result\": name, \"max_nesting\": "
             "3}. Each step has one action: goto, wait_for, eval (a string or "
             "an array of lines), read, click, type (value, submit), press "
-            "(selector, modifiers, commands), settle, webmcp_call "
+            "(selector, modifiers, commands), wheel (object with selector or "
+            "x and y, plus delta_x or delta_y), settle, webmcp_call "
             "(arguments), webmcp_list, screenshot (a path or null; "
             "full_page, selector, overwrite), switch_tab (\"newest\": the "
             "newest tab the current one opened since the run's start or "
@@ -612,7 +649,10 @@ TOOL_DEFINITIONS: Tuple[ToolDefinition, ...] = (
             "repeat/until/max_iterations (default 100), and for_each (a "
             "variable, a property path or a list; as, steps). Any step may "
             "add as (store its result), name, timeout_seconds (default 30), "
-            "retries and retry_delay_seconds; click, type, press and "
+            "retries and retry_delay_seconds. A wheel step forbids retry delay "
+            "and positive retries, including retries on enclosing containers. "
+            "Use a whole numeric ${variable} for dynamic wheel numbers. "
+            "Click, type, press and "
             "webmcp_call also take navigation_start_seconds. ${name} or "
             "${name.path[0]} in goto, wait_for, read, click, type, value, "
             "press, switch_tab, selector, screenshot paths and webmcp_call "

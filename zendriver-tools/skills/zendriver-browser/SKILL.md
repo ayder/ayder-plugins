@@ -12,7 +12,7 @@ Use `fetch_web` for static pages and documentation. Use the browser when a page 
 1. `browser_open(url)` starts Chrome (headless, throwaway profile: deleted at close, and started without Chrome's component updater and default apps) and sets its options: `profile`, `headless`, `console`, `webmcp`, `device`. It waits for the page to load.
 2. `browser_navigate(url)` moves the current tab to another URL and waits for it to load. Use it for every later page. With no browser running it starts one with `browser_open`'s defaults and says so; call `browser_open` first when you need other options.
 3. `browser_read()` returns the page's visible text; `browser_read(selector=...)` returns one element's. Read before you act, and read again afterwards to confirm the result.
-4. `browser_click(selector)` clicks the first visible match. `browser_type(selector, value)` replaces the value of the first visible text field that matches and reports how many characters it typed, never the value itself. `browser_press(key)` presses one real key (see Keys).
+4. `browser_click(selector)` clicks the first visible match. Use `browser_mouse` for trusted clicks, hover or wheel input. `browser_type(selector, value)` replaces the value of the first visible text field that matches and reports how many characters it typed, never the value itself. `browser_press(key)` presses one real key (see Keys).
 5. `browser_close()` when the task is done. Chrome is asked to close and exits by itself, which removes its temporary files.
 
 ## Tabs
@@ -73,6 +73,24 @@ The browser is a desktop by default: a 1920x1080 window, which leaves pages a vi
 - `browser_type` types only into a visible, enabled text field that takes focus. An error naming "hidden", "not editable" or "not a text field" means the selector matches the wrong element, or the field is not shown yet; open the menu or tab that holds it first.
 - "did not retain the requested text" means the page reformatted the input (a mask, `maxlength`). Read the field back.
 
+## Trusted mouse input
+
+Use `browser_click(selector)` for a simple DOM click. Use `browser_mouse` when the page checks trusted input, shows controls on hover, opens a context menu or waits for a wheel event. In the non-interactive CLI include `browser` in a nonempty `[app].tool_tags` filter. Mouse input requires execute permission and is blocked in safe mode.
+
+```python
+browser_mouse(action="hover", selector="#products")
+browser_mouse(action="click", selector="#products .first-item")
+browser_mouse(action="click", button="right", x=380, y=210)
+browser_mouse(action="wheel", selector="#results", delta_y=480)
+browser_mouse(action="wheel", x=260, y=145, delta_x=-120)
+```
+
+- Give a CSS selector or both coordinates. The first rendered match stays selected, even if covered. The tool scrolls it into view once if needed. A covered center waits up to `timeout_seconds` (default 30). For clicks, native disabled controls are refused. Respect a site's own disabled indicators too.
+- Coordinates start at the top left of the current viewport in CSS pixels. They never scroll the page into view. For a current, unscaled viewport screenshot, map pixel column `i` to `(i + 0.5) * visualViewport.width / pngWidth`, and use the corresponding height formula for the row. Mobile layout can change this ratio. After any scroll or layout change, inspect again. A full-page or cropped PNG needs its capture origin and scale.
+- Fractional coordinates round down. If this changes the hit, choose a point farther inside the control. The tool moves first and checks that the same node is still under the pointer before clicking or sending a wheel. If an overlay appears, inspect it and choose a fresh target. For frames and shadow trees the check covers only the outer element.
+- Click defaults to left and waits for navigation like `browser_click`. Right click can open a page context menu. Native browser menus are outside this tool. Hover and wheel report dispatch immediately. Read the page to confirm the intended effect. After a partial dispatch, uncertain delivery or navigation timeout, check the tab and outcome before retrying. A release can complete a click.
+- A wheel sends one event. Give a nonzero `delta_x` (positive right) or `delta_y` (positive down). The page can cancel it. A panel at its edge may pass scrolling to the page. Mobile emulation can report a different DOM delta. Wait for the content or scroll position to change before deciding whether to send another wheel.
+
 ## Keys
 
 - **Type and submit.** `browser_type(selector, value, submit=true)` types, then presses Enter in the same field. It presses Enter only if the value was kept and the field still has focus; otherwise it returns an error and presses nothing. Use it for a search box with no button.
@@ -125,6 +143,7 @@ A script is `{"steps": [...], "result": "name"}`. Each step has one action:
 | `{"wait_for": selector}` | waits for a matching element with a rendered box | `true` |
 | `{"eval": script}` | as `browser_eval`; `script` is a string or an array of lines | the JSON value |
 | `{"read": selector or null}` | as `browser_read` | the text |
+| `{"wheel": {"selector": "#results", "delta_y": 480}}` | one trusted wheel, with a selector or both x and y | receipt with action, tab, x, y, both deltas and any original fractional coordinates |
 | `{"click": selector}` | as `browser_click`, with its wait for a new page | the URL after |
 | `{"type": selector, "value": text, "submit": bool}` | as `browser_type` | characters typed |
 | `{"press": key, "selector": …, "modifiers": […], "commands": […]}` | as `browser_press` | the URL after |
@@ -138,7 +157,19 @@ A script is `{"steps": [...], "result": "name"}`. Each step has one action:
 | `{"for_each": source, "as": item, "steps": […]}` | runs the steps once per item of a list | — |
 | `{"switch_tab": "newest"}`, `"opener"` or a tab id such as `"t3"` | makes that tab current for the steps after it (see Tabs in a run) | the tab's id |
 
-Any step may add `as` (store its result under that name), `name` (quoted in errors), `timeout_seconds` (default 30), `retries` and `retry_delay_seconds` (default 1). `click`, `type`, `press` and `webmcp_call` also take `navigation_start_seconds`.
+Any step may add `as` (store its result under that name), `name` (quoted in errors) and `timeout_seconds` (default 30). Most steps also accept `retries` and `retry_delay_seconds` (default 1). `click`, `type`, `press` and `webmcp_call` also take `navigation_start_seconds`.
+
+**Wheel in a run.** For a list that needs a wheel event, wait for a new marker after dispatch. In a loop, choose a marker for each new batch and set `max_iterations`. If scrolling is animated, a fixed pause can leave rows moving under the pointer. Wait for the expected scroll position or the new content before the next wheel.
+
+```json
+{"steps": [
+  {"eval": "480", "as": "distance"},
+  {"wheel": {"selector": "#results", "delta_y": "${distance}"}, "as": "sent"},
+  {"wait_for": "#results .next-batch", "timeout_seconds": 5}
+]}
+```
+
+Use JSON numbers or a single placeholder resolving to a number for coordinates and deltas. Numeric strings are refused. A wheel step rejects retry delays. Positive retries on that step or any enclosing loop or conditional are refused before the run starts, even in an unchosen branch. Retry an observation separately. Uncertain wheel delivery or closure of the wheel's tab stops the run even under `on_error: continue`. For trusted clicks and hover use the standalone tool.
 
 **Writing eval steps.** Inside JSON, give a long script as an array of lines: `"eval": ["const rows = [...document.querySelectorAll('tr')];", "rows.map(r => r.innerText)"]`. The last expression is the value.
 

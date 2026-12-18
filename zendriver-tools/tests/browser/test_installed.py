@@ -53,6 +53,9 @@ def test_installed_copy_works_without_plugin_on_path(
     assert out["open"]["ok"], out["open"]["text"]
     assert "t1" in out["open"]["text"] and "throwaway" in out["open"]["text"]
     assert out["eval"]["ok"] and out["eval"]["text"].endswith("\n2")
+    assert out["hover"]["ok"] and "hover sent" in out["hover"]["text"]
+    assert out["wheel"]["ok"], out["wheel"]["text"]
+    assert json.loads(out["wheel"]["text"].splitlines()[-1])["vars"]["receipt"]["delta_y"] == 40
     assert out["close"]["ok"], out["close"]["text"]
 
     installed = str(staged_project / ".ayder" / "plugins" / "zendriver-tools")

@@ -21,6 +21,7 @@ import zendriver_tools_browser as zb
 import zendriver_tools_chrome as chrome
 import zendriver_tools_files as zf
 import zendriver_tools_keys as zkeys
+import zendriver_tools_mouse as mouse
 import zendriver_tools_process as process
 import zendriver_tools_profiles as profiles
 import zendriver_tools_runner as zr
@@ -185,6 +186,8 @@ def _map_error(exc):
     if isinstance(exc, (v.ValidationError, zf.SaveRefused,
                         profiles.ProfileError)):
         return ToolError(str(exc), "validation")
+    if isinstance(exc, mouse.MouseError):
+        return ToolError(str(exc), "execution")
     if isinstance(exc, actions.ActionError):
         return ToolError(str(exc), exc.category)
     if isinstance(exc, state.DeadlineExpired):
@@ -334,6 +337,45 @@ def browser_read(selector=None, max_chars=20000, timeout_seconds=30,
                                 note=_settle_note(notices),
                                 overwrite=overwrite,
                                 preview_chars=preview_chars))
+
+
+def browser_mouse(action=None, selector=mouse.UNSET, x=mouse.UNSET, y=mouse.UNSET,
+                  button=mouse.UNSET, delta_x=mouse.UNSET, delta_y=mouse.UNSET,
+                  timeout_seconds=30, navigation_start_seconds=mouse.UNSET):
+    fields = dict(selector=selector, x=x, y=y, button=button,
+                  delta_x=delta_x, delta_y=delta_y)
+    fields = {k: n for k, n in fields.items() if n is not mouse.UNSET}
+    try:
+        mouse.validate(action, fields)
+        v.check_timeout(timeout_seconds)
+        if navigation_start_seconds is mouse.UNSET:
+            navigation_start_seconds = 0.3
+        elif action != "click":
+            raise v.ValidationError("navigation_start_seconds is only for click")
+        v.check_navigation_start(navigation_start_seconds)
+        _require_browser()
+    except v.ValidationError as e:
+        return _err(e)
+
+    call = None
+
+    async def work(ctx):
+        nonlocal call
+        call = ctx
+        receipt = await actions.mouse_action(ctx.deadline, action, fields,
+                                             navigation_start_seconds)
+        url, title = await actions._page(ctx.ts.tab)
+        return (f"{untrusted_line(url)}\n{receipt['tab']} | {url} | {title}\n"
+                f"{mouse.describe(receipt)}")
+
+    try:
+        return ToolSuccess(zf.replace_surrogates(state.run_call(work, timeout_s=timeout_seconds)))
+    except Exception as e:
+        result = _map_error(e)
+        if (result.is_error and call and call.mouse_stage
+                and call.mouse_stage not in str(result)):
+            return ToolError(call.delivery_detail(str(result)), result.category)
+        return result
 
 
 def browser_click(selector=None, timeout_seconds=30,

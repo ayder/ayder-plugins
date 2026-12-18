@@ -1,0 +1,11 @@
+<!doctype html><html><head><title>batches 0</title><style>body{margin:0}.row{height:400px;border-bottom:1px solid #ccc}</style></head>
+<body><!-- loads more only after a wheel event: a loader that ignores scripted scrolling -->
+<div id="list"></div><div id="sentinel" style="height:1px"></div>
+<script>
+let batches = 0, wheeled = false;
+const list = document.getElementById("list");
+const add = () => { for (let i = 0; i < 4; i++) { const d = document.createElement("div"); d.className = "row"; d.textContent = "row"; list.appendChild(d); } };
+add(); add();
+addEventListener("wheel", (e) => { if (e.isTrusted) wheeled = true; }, {passive: true});
+new IntersectionObserver((es) => { if (es[0].isIntersecting && wheeled && batches < 3) { batches++; setTimeout(() => { add(); document.title = "batches " + batches; }, 50); } }).observe(document.getElementById("sentinel"));
+</script></body></html>

@@ -503,7 +503,6 @@ async def wait_for(deadline, selector):
 async def screenshot(deadline, full_page=False, selector=None):
     """PNG bytes of the viewport, the whole page, or the first visible
     element matching the selector (scrolled into view first)."""
-    import base64
     from zendriver import cdp
     clip = None
     if selector is not None:
@@ -537,7 +536,14 @@ async def screenshot(deadline, full_page=False, selector=None):
             " document.body ? document.body.scrollHeight : 0)})")
         clip = cdp.page.Viewport(x=0, y=0, width=size["width"],
                                  height=size["height"], scale=1)
-    data = await state.tab.send(cdp.page.capture_screenshot(
+    return await capture_png(state.tab, clip)
+
+
+async def capture_png(tab, clip):
+    """The shared CDP operation for browser_run and standalone screenshots."""
+    import base64
+    from zendriver import cdp
+    data = await tab.send(cdp.page.capture_screenshot(
         format_="png", clip=clip, capture_beyond_viewport=clip is not None))
     if not data:
         raise ActionError("the screenshot came back empty")

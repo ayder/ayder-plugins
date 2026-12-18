@@ -10,7 +10,7 @@ Plugins maintained in this repository:
 |---|---|---|
 | [`python-tools`](#python-tools) | CST-based Python code editor | `libcst>=1.0` |
 | [`venv-tools`](#venv-tools) | Python virtual environment management | none |
-| [`zendriver-tools`](#zendriver-tools) | Drive a real Chrome browser (open, navigate, read, click, type, press keys, eval, console, WebMCP, run scripts, tabs, close) | `zendriver>=0.20.1,<0.21` |
+| [`zendriver-tools`](#zendriver-tools) | Drive a real Chrome browser (open, navigate, read, screenshot, click, mouse input, type, press keys, eval, console, WebMCP, run scripts, tabs, close) | `zendriver>=0.20.1,<0.21` |
 
 ## External Plugins
 
@@ -145,13 +145,15 @@ Permission: `x` for create/install/remove, `r` for list/activate.
 
 Drive a real Chrome browser from ayder: read JavaScript-heavy pages, debug a localhost app, or work on a site you signed in to by hand. One browser with several tabs; macOS and Linux.
 
-**Tools:** `browser_open`, `browser_navigate`, `browser_read`, `browser_click`, `browser_type`, `browser_press`, `browser_eval`, `browser_console`, `browser_webmcp_list`, `browser_webmcp_call`, `browser_run`, `browser_tabs`, `browser_close`
+**Tools:** `browser_open`, `browser_navigate`, `browser_read`, `browser_screenshot`, `browser_mouse`, `browser_click`, `browser_type`, `browser_press`, `browser_eval`, `browser_console`, `browser_webmcp_list`, `browser_webmcp_call`, `browser_run`, `browser_tabs`, `browser_close`
 
 | Tool | Description |
 |---|---|
 | `browser_open` | Open an `http`/`https`/`about:blank` URL and wait for load; starts Chrome (headless, throwaway profile by default) and sets its options; `new_tab=true` opens it in a new tab |
 | `browser_navigate` | Move the current tab to a URL and wait for load; starts Chrome with the defaults if none is running |
 | `browser_read` | Read rendered page text, optionally by CSS selector; `settle` first scrolls through lazy or infinite pages |
+| `browser_screenshot` | Save a local PNG of the viewport, whole document or first rendered CSS match and return its path, size and coordinates |
+| `browser_mouse` | Send a trusted left or right click, hover or wheel event at a CSS selector or viewport point |
 | `browser_click` | Click the first visible element matching a CSS selector; waits for the page it opens |
 | `browser_type` | Replace an input field's value (never echoes the value); `submit=true` then presses Enter |
 | `browser_press` | Press one real key, with modifiers; editing shortcuts (select all, copy, paste, undo …) work |
@@ -159,15 +161,17 @@ Drive a real Chrome browser from ayder: read JavaScript-heavy pages, debug a loc
 | `browser_console` | Read the current tab's console messages and uncaught exceptions, each page's under a `--- <url>` line |
 | `browser_webmcp_list` | List the WebMCP tools the page exposes |
 | `browser_webmcp_call` | Call a page's WebMCP tool |
-| `browser_run` | Run a JSON script of steps in one call, inline or from a file: `goto`, `click`, `type`, `eval`, `settle`, `screenshot`, `if`, `repeat … until`, `for_each` loops with variables, retries and per-iteration errors |
+| `browser_run` | Run a JSON script inline or from a file with `goto`, `click`, `wheel`, `type`, `eval`, `settle`, `screenshot`, `if`, `repeat … until`, `for_each` loops, variables, retries and per-iteration errors |
 | `browser_tabs` | List the open tabs (`t1`, `t2`, …), including tabs the page opened; `switch_to` makes one current |
 | `browser_close` | Stop the browser; deletes a throwaway profile, keeps a persistent one. `tab` closes one tab |
 
 Results longer than `max_chars` are saved whole to a file in the session scratch directory; `save_to` writes a result to a file of your choosing instead. Limits are defaults you can raise per call (`timeout_seconds` has no upper limit), and each limit message names the parameter to raise.
 
-Every tool acts on the current tab, which is kept in front so that a visible window shows it.
+Every tool acts on the current tab, which is kept in front so that a visible window shows it. Open and navigate report any WebMCP tools already registered when the page loads. Use `browser_webmcp_list()` for details.
 
-Permissions: `http` for open and navigate, `r` for read, console, tabs and WebMCP list, `x` for click, type, press, eval, WebMCP call and run, `w` for close. All but read, console, tabs and WebMCP list are blocked in safe mode.
+`browser_screenshot()` saves the visible page at native resolution in session scratch. Try `browser_screenshot(selector="#results")` for a region or `browser_screenshot(full_page=True, max_dim=1600)` for a reduced overview. The [browser skill](zendriver-tools/skills/zendriver-browser/SKILL.md#screenshots) explains how to map PNG pixels to `browser_mouse` coordinates. The image stays local unless you separately send it to a provider with a tool such as `analyze_image`.
+
+Read permission (`r`) covers read, screenshot, console, tabs and WebMCP list. These tools work in safe mode. Open and navigate require `http`, close requires `w`, and click, mouse, type, press, eval, WebMCP call and run require `x`.
 
 **Install (project-local):**
 

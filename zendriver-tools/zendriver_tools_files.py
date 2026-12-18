@@ -18,6 +18,7 @@ import json
 import os
 import re
 import secrets
+import tempfile
 from pathlib import Path
 
 RESULTS = (".ayder", "browser", "results")
@@ -142,6 +143,16 @@ def write_new(path, text):
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     return _create(path, text)
+
+
+def write_new_atomic(path, data):
+    """Publish complete bytes only if the destination is still free."""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=path.parent, suffix=".tmp") as tmp:
+        tmp.write(data)
+        tmp.flush()
+        os.link(tmp.name, path)
 
 
 def write_replace(path, text):

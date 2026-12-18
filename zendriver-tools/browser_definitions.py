@@ -289,6 +289,42 @@ TOOL_DEFINITIONS: Tuple[ToolDefinition, ...] = (
         max_result_chars=0,
     ),
     ToolDefinition(
+        name="browser_screenshot",
+        description=(
+            "Save a local PNG of the current tab. Defaults to the viewport. "
+            "Returns a JSON receipt with the absolute path, PNG size, capture "
+            "and viewport rectangles in document CSS pixels, scroll and scale. "
+            "Limit 16384 pixels per side and 32 million pixels total. "
+            "An element capture can scroll the page. No upload or click. "
+            "Only use analyze_image separately if available and authorized."
+        ),
+        parameters=_params(
+            {
+                "selector": {"type": "string", "description":
+                             "Scroll to the first rendered CSS match and capture "
+                             "its bounding box. Omit full_page."},
+                "full_page": {"type": "boolean", "default": False,
+                              "description": "Capture the current document extent "
+                                             "without a selector or automatic settle."},
+                "max_dim": {"type": "integer", "minimum": 1,
+                            "description": "Cap the longer PNG side in pixels. "
+                                           "Omit for native resolution. Never enlarges."},
+                "save_to": {"type": "string", "description":
+                            "Relative .png path in session scratch for untrusted "
+                            "page pixels. Omit to generate a unique name."},
+                "overwrite": {"type": "boolean", "default": False,
+                              "description": "Replace the named save_to PNG atomically."},
+                "timeout_seconds": _TIMEOUT,
+            },
+            [],
+        ),
+        func_ref="browser_tools:browser_screenshot",
+        tags=("browser",),
+        permission="r",
+        safe_mode_blocked=False,
+        max_result_chars=0,
+    ),
+    ToolDefinition(
         name="browser_mouse",
         description=(
             "Send trusted Chrome mouse input to a CSS selector or both x and y "

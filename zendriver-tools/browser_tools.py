@@ -25,6 +25,7 @@ import zendriver_tools_mouse as mouse
 import zendriver_tools_process as process
 import zendriver_tools_profiles as profiles
 import zendriver_tools_runner as zr
+import zendriver_tools_screenshot as shot
 import zendriver_tools_settle as zsettle
 import zendriver_tools_state as state
 import zendriver_tools_validation as v
@@ -354,6 +355,42 @@ def browser_read(selector=None, max_chars=20000, timeout_seconds=30,
                                 note=_settle_note(notices),
                                 overwrite=overwrite,
                                 preview_chars=preview_chars))
+
+
+def browser_screenshot(selector=None, full_page=False, max_dim=None,
+                       save_to=None, overwrite=False, timeout_seconds=30,
+                       project_ctx=None):
+    try:
+        v.check_timeout(timeout_seconds)
+        shot.validate(selector, full_page, max_dim, save_to, overwrite)
+        _require_browser()
+        target = shot.destination(project_ctx, save_to, overwrite)
+    except _INVALID as e:
+        return _err(e)
+
+    async def work(ctx):
+        return await shot.capture(ctx, selector, full_page, max_dim)
+
+    try:
+        data, receipt = state.run_call(work, timeout_s=timeout_seconds)
+    except Exception as e:
+        return _map_error(e)
+    try:
+        if shot.destination(project_ctx, save_to or str(target), overwrite) != target:
+            raise zf.SaveRefused("screenshot destination changed during capture")
+        if overwrite:
+            zf.write_replace(target, data)
+        else:
+            zf.write_new_atomic(target, data)
+    except zf.SaveRefused as e:
+        return _err(e)
+    except OSError as e:
+        return ToolError(f"could not save screenshot: {e.strerror or e}", "execution")
+    receipt["path"] = str(target)
+    receipt["hint"] = ("Open the local PNG or, if available and authorized, "
+                       "pass its path to analyze_image.")
+    header = zf.replace_surrogates(untrusted_line(receipt["url"]))
+    return ToolSuccess(header + "\n" + zf.json_text(receipt))
 
 
 def browser_mouse(action=None, selector=mouse.UNSET, x=mouse.UNSET, y=mouse.UNSET,

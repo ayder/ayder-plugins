@@ -7,6 +7,7 @@ EXPECTED = {
     "browser_navigate": ("http", True),
     "browser_read": ("r", False),
     "browser_click": ("x", True),
+    "browser_screenshot": ("r", False),
     "browser_mouse": ("x", True),
     "browser_type": ("x", True),
     "browser_press": ("x", True),
@@ -26,6 +27,8 @@ SUPPORTED_PARAMS = {
     "browser_navigate": {"url", "timeout_seconds"},
     "browser_read": {"selector", "max_chars", "timeout_seconds", "save_to",
                      "overwrite", "preview_chars", "settle"},
+    "browser_screenshot": {"selector", "full_page", "max_dim", "save_to",
+                           "overwrite", "timeout_seconds"},
     "browser_mouse": {"action", "selector", "x", "y", "button", "delta_x",
                       "delta_y", "timeout_seconds", "navigation_start_seconds"},
     "browser_click": {"selector", "timeout_seconds",
@@ -56,6 +59,7 @@ REQUIRED = {
     "browser_navigate": ["url"],
     "browser_read": [],
     "browser_click": ["selector"],
+    "browser_screenshot": [],
     "browser_mouse": ["action"],
     "browser_type": ["selector", "value"],
     "browser_press": ["key"],
@@ -101,7 +105,7 @@ def test_output_budget_and_prompt():
 
 def test_ranges_in_schemas():
     defs = {td.name: td for td in bd.TOOL_DEFINITIONS}
-    for name in ("browser_open", "browser_navigate", "browser_read",
+    for name in ("browser_open", "browser_navigate", "browser_read", "browser_screenshot",
                  "browser_click",
                  "browser_type", "browser_press", "browser_eval",
                  "browser_console", "browser_close", "browser_webmcp_list",

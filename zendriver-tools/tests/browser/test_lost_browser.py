@@ -39,6 +39,7 @@ def _lost(r):
 
 @pytest.mark.parametrize("call", [
     lambda: bt.browser_read(),
+    lambda: bt.browser_screenshot(),
     lambda: bt.browser_eval(script="1"),
     lambda: bt.browser_click(selector="h1"),
     lambda: bt.browser_mouse(action="click", selector="h1"),

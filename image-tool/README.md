@@ -28,7 +28,23 @@ ayder plugin install image-tool              # from GitHub, default branch
 ayder plugin install ./image-tool --project  # from a local checkout, this project only
 ```
 
-No dependencies: it uses the `openai` package that ayder already ships.
+The plugin uses the `openai` package that ayder already ships.
+
+### Using the non-interactive CLI
+
+In ayder 2.5.13, `ayder plugin list` can show an installed plugin even when
+the CLI filters its tools out of the model's tool list. If `analyze_image`
+is missing, add `"image-tool"` to the existing `tool_tags` list under
+`[app]` in the active `config.toml`. Keep your other tags. For example,
+with the default tags the setting becomes
+
+```toml
+[app]
+tool_tags = ["core", "metadata", "image-tool"]
+```
+
+An empty list already allows all tags. The TUI adds installed plugin tags
+automatically. The `http` permission controls whether a call needs approval.
 
 ## Choose the vision model
 
@@ -56,7 +72,7 @@ model   = "qwen3-vl-plus"   # optional: a vision model that profile's endpoint s
 
 Use the final OpenAI-compatible chat completions endpoint. Set an explicit `base_url` without embedded credentials in each file-based profile. Missing profiles and invalid configuration stop the call.
 
-For compatible endpoints, profiles with driver `openai`, `deepseek` or `horizon` use their `base_url`. Driver `ollama` uses `<base_url>/v1`.
+Profiles with driver `openai` or `deepseek` use their `base_url`, as does `horizon` on ayder builds that support it. Driver `ollama` uses `<base_url>/v1`.
 
 Profiles on a native driver (`anthropic`, `google`, `qwen`/`dashscope`, `glm`/`zhipu`) are refused. Point `profile` at an OpenAI-compatible profile instead. Anthropic and Gemini both offer OpenAI-compatible endpoints.
 
